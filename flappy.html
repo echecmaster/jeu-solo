@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Oiseau Flappy — JeuSolo</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:#0d0f1a; color:#eef0ff;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; }
+  .home { position:fixed; top:14px; left:16px; color:#9aa0c0; text-decoration:none; font-size:14px;
+          background:rgba(255,255,255,.07); padding:8px 14px; border-radius:999px; z-index:20; }
+  .home:hover { background:rgba(255,255,255,.15); color:#fff; }
+  h1 { margin:56px 0 8px; font-size:24px; }
+  .hud { display:flex; gap:26px; margin-bottom:12px; font-size:15px; color:#9aa0c0; }
+  .hud b { color:#37b6ff; font-size:18px; }
+  .hud .r b { color:#ffd166; }
+  canvas { border-radius:12px; border:1px solid rgba(255,255,255,.1); max-width:94vw; height:auto;
+           box-shadow:0 10px 40px rgba(0,0,0,.5); cursor:pointer; }
+  .overlay { position:fixed; inset:0; background:rgba(10,12,22,.85); display:flex; flex-direction:column;
+             align-items:center; justify-content:center; gap:14px; z-index:10; }
+  .overlay h2 { font-size:34px; }
+  .overlay p { color:#9aa0c0; text-align:center; line-height:1.6; padding:0 20px; }
+  .overlay button { background:linear-gradient(90deg,#1d9bf0,#37b6ff); color:#fff; font-weight:800;
+                    font-size:17px; padding:12px 40px; border:none; border-radius:999px; cursor:pointer; }
+  .cache { display:none; }
+  .neo { color:#ffd166; font-weight:700; }
+</style>
+</head>
+<body>
+<a class="home" href="index.html">← Accueil</a>
+<h1>🐦 Oiseau Flappy</h1>
+<div class="hud">
+  <span>Score : <b id="score">0</b></span>
+  <span class="r">Record : <b id="best">0</b></span>
+</div>
+<canvas id="c" width="400" height="600"></canvas>
+
+<div class="overlay" id="ov">
+  <h2 id="ovTitre">🐦 Oiseau Flappy</h2>
+  <p id="ovTexte">Clique, touche l'écran ou appuie sur <span class="neo">Espace</span> pour battre des ailes.<br>Passe entre les tuyaux sans rien toucher !</p>
+  <button id="btn">Jouer</button>
+</div>
+
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 400, H = 600;
+const elScore = document.getElementById('score'), elBest = document.getElementById('best');
+const ov = document.getElementById('ov'), ovTitre = document.getElementById('ovTitre'), ovTexte = document.getElementById('ovTexte');
+const CLE = 'best_flappy';
+let best = +(localStorage.getItem(CLE) || 0);
+elBest.textContent = best;
+
+const GRAV = 0.45, FLAP = -7.6, VITESSE = 2.6, LARG_TUYAU = 62;
+let oiseau, tuyaux, score, frame, enJeu = false, solX = 0;
+
+function reset() {
+  oiseau = { x: 100, y: H/2, r: 14, vy: 0, ang: 0 };
+  tuyaux = []; score = 0; frame = 0;
+  elScore.textContent = 0;
+}
+
+function flap() {
+  if (!enJeu) return;
+  oiseau.vy = FLAP;
+}
+
+function ajouterTuyau() {
+  const ecart = Math.max(125, 170 - score * 1.5);
+  const cy = 110 + Math.random() * (H - 220 - ecart);
+  tuyaux.push({ x: W + 10, haut: cy, bas: cy + ecart, passe: false });
+}
+
+function maj() {
+  frame++;
+  if (frame % 88 === 0 || tuyaux.length === 0) ajouterTuyau();
+  oiseau.vy += GRAV;
+  oiseau.y += oiseau.vy;
+  oiseau.ang = Math.max(-0.5, Math.min(1.2, oiseau.vy / 10));
+  solX = (solX - VITESSE) % 24;
+
+  for (const t of tuyaux) {
+    t.x -= VITESSE;
+    if (!t.passe && t.x + LARG_TUYAU < oiseau.x) {
+      t.passe = true; score++;
+      elScore.textContent = score;
+    }
+    // collision
+    if (oiseau.x + oiseau.r > t.x && oiseau.x - oiseau.r < t.x + LARG_TUYAU &&
+        (oiseau.y - oiseau.r < t.haut || oiseau.y + oiseau.r > t.bas)) {
+      finPartie(); return;
+    }
+  }
+  tuyaux = tuyaux.filter(t => t.x > -80);
+
+  if (oiseau.y + oiseau.r > H - 40 || oiseau.y - oiseau.r < 0) { finPartie(); return; }
+}
+
+function dessiner() {
+  // ciel
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#0e2a4a'); g.addColorStop(1, '#123a5c');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // étoiles
+  ctx.fillStyle = 'rgba(255,255,255,.25)';
+  for (let i = 0; i < 20; i++) ctx.fillRect((i * 73 + 31) % W, (i * 137 + 17) % 300, 2, 2);
+  // tuyaux
+  for (const t of tuyaux) {
+    const gt = ctx.createLinearGradient(t.x, 0, t.x + LARG_TUYAU, 0);
+    gt.addColorStop(0, '#0e8f4f'); gt.addColorStop(0.5, '#19d97c'); gt.addColorStop(1, '#0e8f4f');
+    ctx.fillStyle = gt;
+    ctx.fillRect(t.x, 0, LARG_TUYAU, t.haut);
+    ctx.fillRect(t.x, t.bas, LARG_TUYAU, H - t.bas);
+    ctx.fillStyle = '#0b6b3c';
+    ctx.fillRect(t.x - 4, t.haut - 20, LARG_TUYAU + 8, 20);
+    ctx.fillRect(t.x - 4, t.bas, LARG_TUYAU + 8, 20);
+  }
+  // sol
+  ctx.fillStyle = '#1c4a2e';
+  ctx.fillRect(0, H - 40, W, 40);
+  ctx.fillStyle = '#27653f';
+  for (let x = solX; x < W; x += 24) ctx.fillRect(x, H - 40, 12, 6);
+  // oiseau
+  ctx.save();
+  ctx.translate(oiseau.x, oiseau.y);
+  ctx.rotate(oiseau.ang);
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath(); ctx.arc(0, 0, oiseau.r, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ff9d5c'; // aile
+  ctx.beginPath(); ctx.ellipse(-3, 3, 8, 5, -0.3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff'; // oeil
+  ctx.beginPath(); ctx.arc(6, -4, 4.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#222';
+  ctx.beginPath(); ctx.arc(7.5, -4, 2, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ff5c3a'; // bec
+  ctx.beginPath(); ctx.moveTo(12, 0); ctx.lineTo(20, 2); ctx.lineTo(12, 6); ctx.fill();
+  ctx.restore();
+  // score au centre
+  if (enJeu) {
+    ctx.fillStyle = 'rgba(255,255,255,.9)';
+    ctx.font = 'bold 44px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(score, W / 2, 70);
+  }
+}
+
+function boucle() {
+  if (!enJeu) return;
+  maj();
+  if (enJeu) { dessiner(); requestAnimationFrame(boucle); }
+}
+
+function finPartie() {
+  enJeu = false;
+  if (score > best) { best = score; localStorage.setItem(CLE, best); elBest.textContent = best; }
+  ovTitre.textContent = '💥 Aïe !';
+  ovTexte.innerHTML = `Score : <span class="neo">${score}</span> — Record : <span class="neo">${best}</span><br>` +
+    (score >= best && score > 0 ? '🏆 Nouveau record, bravo !' : 'Allez, encore un petit vol ?');
+  document.getElementById('btn').textContent = 'Rejouer';
+  ov.classList.remove('cache');
+}
+
+document.getElementById('btn').addEventListener('click', () => {
+  reset();
+  ov.classList.add('cache');
+  enJeu = true;
+  requestAnimationFrame(boucle);
+  setTimeout(flap, 50);
+});
+
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); flap(); }
+});
+cv.addEventListener('mousedown', flap);
+cv.addEventListener('touchstart', e => { e.preventDefault(); flap(); }, {passive:false});
+
+reset();
+dessiner();
+</script>
+</body>
+</html>

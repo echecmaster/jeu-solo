@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Blocs Tombants — JeuSolo</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:#0d0f1a; color:#eef0ff;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; }
+  .home { position:fixed; top:14px; left:16px; color:#9aa0c0; text-decoration:none; font-size:14px;
+          background:rgba(255,255,255,.07); padding:8px 14px; border-radius:999px; z-index:20; }
+  .home:hover { background:rgba(255,255,255,.15); color:#fff; }
+  h1 { margin:50px 0 8px; font-size:24px; }
+  .zone { display:flex; gap:16px; align-items:flex-start; }
+  canvas { background:#101425; border-radius:10px; border:1px solid rgba(255,255,255,.1);
+           box-shadow:0 10px 40px rgba(0,0,0,.5); }
+  .lateral { display:flex; flex-direction:column; gap:10px; width:130px; }
+  .boite { background:#161a2e; border:1px solid rgba(255,255,255,.1); border-radius:10px;
+           padding:10px 14px; }
+  .boite small { display:block; color:#9aa0c0; font-size:11px; text-transform:uppercase; letter-spacing:1px; }
+  .boite b { font-size:20px; color:#7c5cff; }
+  .boite.r b { color:#ffd166; }
+  .aide { font-size:11.5px; color:#5c6285; line-height:1.7; }
+  .overlay { position:fixed; inset:0; background:rgba(10,12,22,.85); display:flex; flex-direction:column;
+             align-items:center; justify-content:center; gap:14px; z-index:10; }
+  .overlay h2 { font-size:34px; }
+  .overlay p { color:#9aa0c0; text-align:center; line-height:1.6; padding:0 20px; }
+  .overlay button { background:linear-gradient(90deg,#7c5cff,#b45cff); color:#fff; font-weight:800;
+                    font-size:17px; padding:12px 40px; border:none; border-radius:999px; cursor:pointer; }
+  .cache { display:none; }
+  .neo { color:#ffd166; font-weight:700; }
+</style>
+</head>
+<body>
+<a class="home" href="index.html">← Accueil</a>
+<h1>🧩 Blocs Tombants</h1>
+<div class="zone">
+  <canvas id="c" width="240" height="480"></canvas>
+  <div class="lateral">
+    <div class="boite"><small>Suivant</small><canvas id="n" width="96" height="96"></canvas></div>
+    <div class="boite"><small>Score</small><b id="score">0</b></div>
+    <div class="boite r"><small>Record</small><b id="best">0</b></div>
+    <div class="boite"><small>Lignes</small><b id="lignes">0</b></div>
+    <div class="boite"><small>Niveau</small><b id="niv">1</b></div>
+    <div class="boite aide">← → : déplacer<br>↑ : tourner<br>↓ : descendre<br>Espace : chute<br>P : pause</div>
+  </div>
+</div>
+
+<div class="overlay" id="ov">
+  <h2 id="ovTitre">🧩 Blocs Tombants</h2>
+  <p id="ovTexte">Complète des lignes horizontales pour les faire disparaître.<br>Plus tu montes en niveau, plus <span class="neo">ça tombe vite</span> !</p>
+  <button id="btn">Jouer</button>
+</div>
+
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const ncv = document.getElementById('n'), nctx = ncv.getContext('2d');
+const elScore = document.getElementById('score'), elBest = document.getElementById('best'),
+      elLignes = document.getElementById('lignes'), elNiv = document.getElementById('niv');
+const ov = document.getElementById('ov'), ovTitre = document.getElementById('ovTitre'), ovTexte = document.getElementById('ovTexte');
+const CLE = 'best_blocs';
+let best = +(localStorage.getItem(CLE) || 0);
+elBest.textContent = best;
+
+const CASE = 24, LARG = 10, HAUT = 20;
+const COULEURS = [null,'#ff5c8a','#37b6ff','#00ffa3','#b45cff','#ff9d5c','#ffd166','#5c7cff'];
+const PIECES = 'TOLJISZ';
+
+function piece(t) {
+  switch (t) {
+    case 'T': return [[0,0,0],[1,1,1],[0,1,0]];
+    case 'O': return [[2,2],[2,2]];
+    case 'L': return [[0,3,0],[0,3,0],[0,3,3]];
+    case 'J': return [[0,4,0],[0,4,0],[4,4,0]];
+    case 'I': return [[0,5,0,0],[0,5,0,0],[0,5,0,0],[0,5,0,0]];
+    case 'S': return [[0,6,6],[6,6,0],[0,0,0]];
+    case 'Z': return [[7,7,0],[0,7,7],[0,0,0]];
+  }
+}
+
+let arene, joueur, suivante, score, lignes, niveau, tombeCompteur, tombeDelai, dernierT, enJeu = false, pause = false;
+
+function creerMatrice(l, h) { return Array.from({length:h}, () => new Array(l).fill(0)); }
+
+function collision(arene, j) {
+  const m = j.matrice;
+  for (let y = 0; y < m.length; y++)
+    for (let x = 0; x < m[y].length; x++)
+      if (m[y][x] && (arene[y + j.pos.y] === undefined || arene[y + j.pos.y][x + j.pos.x] !== 0))
+        return true;
+  return false;
+}
+
+function fusion() {
+  joueur.matrice.forEach((ligne, y) => ligne.forEach((v, x) => {
+    if (v) arene[y + joueur.pos.y][x + joueur.pos.x] = v;
+  }));
+}
+
+function tourner(m, dir) {
+  for (let y = 0; y < m.length; y++)
+    for (let x = 0; x < y; x++)
+      [m[x][y], m[y][x]] = [m[y][x], m[x][y]];
+  if (dir > 0) m.forEach(l => l.reverse());
+  else m.reverse();
+}
+
+function rotationJoueur() {
+  const posX = joueur.pos.x;
+  let decal = 1;
+  tourner(joueur.matrice, 1);
+  while (collision(arene, joueur)) {
+    joueur.pos.x += decal;
+    decal = -(decal + (decal > 0 ? 1 : -1));
+    if (decal > joueur.matrice[0].length + 1) {
+      tourner(joueur.matrice, -1);
+      joueur.pos.x = posX;
+      return;
+    }
+  }
+}
+
+function nouvellePiece() {
+  joueur.matrice = suivante;
+  suivante = piece(PIECES[Math.floor(Math.random() * PIECES.length)]);
+  joueur.pos.y = 0;
+  joueur.pos.x = Math.floor(LARG / 2) - Math.floor(joueur.matrice[0].length / 2);
+  dessinerSuivante();
+  if (collision(arene, joueur)) finPartie();
+}
+
+function descendre() {
+  joueur.pos.y++;
+  if (collision(arene, joueur)) {
+    joueur.pos.y--;
+    fusion();
+    balayer();
+    nouvellePiece();
+  }
+  tombeCompteur = 0;
+}
+
+function chuteDure() {
+  while (!collision(arene, joueur)) joueur.pos.y++;
+  joueur.pos.y--;
+  score += 2;
+  fusion();
+  balayer();
+  nouvellePiece();
+  tombeCompteur = 0;
+  majHud();
+}
+
+function balayer() {
+  let n = 0;
+  exterieur: for (let y = arene.length - 1; y >= 0; y--) {
+    for (let x = 0; x < LARG; x++) if (!arene[y][x]) continue exterieur;
+    arene.splice(y, 1);
+    arene.unshift(new Array(LARG).fill(0));
+    y++;
+    n++;
+  }
+  if (n) {
+    score += [0, 40, 100, 300, 1200][n] * niveau;
+    lignes += n;
+    niveau = Math.floor(lignes / 10) + 1;
+    tombeDelai = Math.max(80, 750 - (niveau - 1) * 65);
+    majHud();
+  }
+}
+
+function majHud() {
+  elScore.textContent = score;
+  elLignes.textContent = lignes;
+  elNiv.textContent = niveau;
+  if (score > best) { best = score; localStorage.setItem(CLE, best); elBest.textContent = best; }
+}
+
+function dessinerCase(c, x, y, v, alpha) {
+  c.globalAlpha = alpha;
+  c.fillStyle = COULEURS[v];
+  c.fillRect(x * CASE + 1, y * CASE + 1, CASE - 2, CASE - 2);
+  c.globalAlpha = alpha * 0.35;
+  c.fillStyle = '#fff';
+  c.fillRect(x * CASE + 1, y * CASE + 1, CASE - 2, 4);
+  c.globalAlpha = 1;
+}
+
+function dessiner() {
+  ctx.fillStyle = '#101425';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.strokeStyle = 'rgba(255,255,255,.04)';
+  for (let x = 1; x < LARG; x++) { ctx.beginPath(); ctx.moveTo(x*CASE,0); ctx.lineTo(x*CASE,cv.height); ctx.stroke(); }
+  arene.forEach((l, y) => l.forEach((v, x) => { if (v) dessinerCase(ctx, x, y, v, 1); }));
+  // fantôme
+  const fantome = { matrice: joueur.matrice, pos: { x: joueur.pos.x, y: joueur.pos.y } };
+  while (!collision(arene, fantome)) fantome.pos.y++;
+  fantome.pos.y--;
+  joueur.matrice.forEach((l, y) => l.forEach((v, x) => {
+    if (v) dessinerCase(ctx, x + fantome.pos.x, y + fantome.pos.y, v, 0.18);
+  }));
+  joueur.matrice.forEach((l, y) => l.forEach((v, x) => {
+    if (v) dessinerCase(ctx, x + joueur.pos.x, y + joueur.pos.y, v, 1);
+  }));
+  if (pause) {
+    ctx.fillStyle = 'rgba(10,12,22,.7)';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 22px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('⏸ Pause', cv.width/2, cv.height/2);
+  }
+}
+
+function dessinerSuivante() {
+  nctx.fillStyle = '#161a2e';
+  nctx.fillRect(0, 0, 96, 96);
+  const m = suivante;
+  const t = 20;
+  const ox = (96 - m[0].length * t) / 2, oy = (96 - m.length * t) / 2;
+  m.forEach((l, y) => l.forEach((v, x) => {
+    if (v) {
+      nctx.fillStyle = COULEURS[v];
+      nctx.fillRect(ox + x*t + 1, oy + y*t + 1, t - 2, t - 2);
+    }
+  }));
+}
+
+function boucle(t = 0) {
+  if (!enJeu) return;
+  const dt = t - dernierT;
+  dernierT = t;
+  if (!pause) {
+    tombeCompteur += dt;
+    if (tombeCompteur > tombeDelai) descendre();
+  }
+  dessiner();
+  requestAnimationFrame(boucle);
+}
+
+function finPartie() {
+  enJeu = false;
+  majHud();
+  ovTitre.textContent = '🧱 Empilé !';
+  ovTexte.innerHTML = `Score : <span class="neo">${score}</span> · ${lignes} lignes · niveau ${niveau}<br>Record : <span class="neo">${best}</span> — ` +
+    (score >= best && score > 0 ? '🏆 Nouveau record !' : 'Encore une partie ?');
+  document.getElementById('btn').textContent = 'Rejouer';
+  ov.classList.remove('cache');
+}
+
+document.getElementById('btn').addEventListener('click', () => {
+  arene = creerMatrice(LARG, HAUT);
+  joueur = { pos: {x:0, y:0}, matrice: null };
+  suivante = piece(PIECES[Math.floor(Math.random() * PIECES.length)]);
+  score = 0; lignes = 0; niveau = 1; tombeDelai = 750; tombeCompteur = 0; dernierT = 0; pause = false;
+  majHud();
+  nouvellePiece();
+  ov.classList.add('cache');
+  enJeu = true;
+  requestAnimationFrame(boucle);
+});
+
+document.addEventListener('keydown', e => {
+  if (!enJeu) return;
+  if (e.key === 'p' || e.key === 'P') { pause = !pause; return; }
+  if (pause) return;
+  if (e.key === 'ArrowLeft') { joueur.pos.x--; if (collision(arene, joueur)) joueur.pos.x++; }
+  else if (e.key === 'ArrowRight') { joueur.pos.x++; if (collision(arene, joueur)) joueur.pos.x--; }
+  else if (e.key === 'ArrowDown') { descendre(); score += 1; majHud(); }
+  else if (e.key === 'ArrowUp') rotationJoueur();
+  else if (e.code === 'Space') { e.preventDefault(); chuteDure(); }
+  else return;
+  e.preventDefault();
+});
+</script>
+</body>
+</html>

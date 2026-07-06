@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Course 3D — JeuSolo</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:#0b0d2a; color:#eef0ff; overflow:hidden; }
+  .home { position:fixed; top:14px; left:16px; color:#cfd3f0; text-decoration:none; font-size:14px;
+          background:rgba(0,0,0,.4); padding:8px 14px; border-radius:999px; z-index:20; }
+  .home:hover { background:rgba(0,0,0,.7); color:#fff; }
+  .hud { position:fixed; top:14px; right:16px; display:flex; gap:20px; z-index:20;
+         background:rgba(0,0,0,.4); padding:8px 18px; border-radius:999px; font-size:14px; color:#cfd3f0; }
+  .hud b { color:#00ffa3; }
+  .hud .r b { color:#ffd166; }
+  .overlay { position:fixed; inset:0; background:rgba(8,10,30,.85); display:flex; flex-direction:column;
+             align-items:center; justify-content:center; gap:14px; z-index:30; }
+  .overlay h2 { font-size:38px; }
+  .overlay p { color:#9aa0c0; text-align:center; line-height:1.7; padding:0 20px; }
+  .overlay button { background:linear-gradient(90deg,#ff5c8a,#ff9d5c); color:#fff; font-weight:800;
+                    font-size:18px; padding:14px 46px; border:none; border-radius:999px; cursor:pointer; }
+  .overlay button:hover { filter:brightness(1.15); }
+  .cache { display:none; }
+  .neo { color:#ffd166; font-weight:700; }
+</style>
+</head>
+<body>
+<a class="home" href="index.html">← Accueil</a>
+<div class="hud">
+  <span>Score : <b id="score">0</b></span>
+  <span class="r">Record : <b id="best">0</b></span>
+</div>
+
+<div class="overlay" id="ov">
+  <h2 id="ovTitre">🏎️ Course 3D</h2>
+  <p id="ovTexte">← → ou Q/D : changer de voie — <span class="neo">Espace / ↑</span> : sauter.<br>
+  Évite les blocs rouges, saute les barrières orange,<br>ramasse les cristaux dorés (<span class="neo">+100</span>) !</p>
+  <button id="btn">Démarrer</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const elScore = document.getElementById('score'), elBest = document.getElementById('best');
+const ov = document.getElementById('ov'), ovTitre = document.getElementById('ovTitre'), ovTexte = document.getElementById('ovTexte');
+const CLE = 'best_course3d';
+let best = +(localStorage.getItem(CLE) || 0);
+elBest.textContent = best;
+
+const LANES = [-2.4, 0, 2.4];
+let scene, camera, renderer, joueur, sol, obstacles = [], lignes = [], etoiles;
+let lane = 1, laneCible = 1, vy = 0, enSaut = false;
+let vitesse, score, spawn, enJeu = false;
+
+function initScene() {
+  scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(0x0b0d2a, 25, 95);
+
+  camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 200);
+  camera.position.set(0, 3.4, 7);
+  camera.lookAt(0, 1, -10);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.setClearColor(0x0b0d2a);
+  document.body.appendChild(renderer.domElement);
+
+  scene.add(new THREE.HemisphereLight(0x8899ff, 0x221133, 0.9));
+  const dl = new THREE.DirectionalLight(0xffffff, 0.7);
+  dl.position.set(5, 10, 4);
+  scene.add(dl);
+
+  // route
+  sol = new THREE.Mesh(
+    new THREE.PlaneGeometry(9.5, 300),
+    new THREE.MeshStandardMaterial({ color: 0x15173a })
+  );
+  sol.rotation.x = -Math.PI / 2;
+  sol.position.z = -120;
+  scene.add(sol);
+
+  // bordures néon
+  for (const s of [-1, 1]) {
+    const bord = new THREE.Mesh(
+      new THREE.BoxGeometry(0.25, 0.25, 300),
+      new THREE.MeshBasicMaterial({ color: 0xff2d78 })
+    );
+    bord.position.set(s * 4.9, 0.1, -120);
+    scene.add(bord);
+  }
+
+  // lignes blanches de voie (recyclées pour l'effet de vitesse)
+  for (let i = 0; i < 36; i++) {
+    const l = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.02, 2.2),
+      new THREE.MeshBasicMaterial({ color: 0x8890ff })
+    );
+    l.position.set((i % 2 === 0 ? -1.2 : 1.2), 0.02, -(i * 9) % 160);
+    scene.add(l);
+    lignes.push(l);
+  }
+
+  // étoiles
+  const pts = [];
+  for (let i = 0; i < 400; i++)
+    pts.push((Math.random()-.5)*180, 10 + Math.random()*70, -20 - Math.random()*160);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  etoiles = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xaaaaff, size: 0.35 }));
+  scene.add(etoiles);
+
+  // joueur
+  joueur = new THREE.Mesh(
+    new THREE.BoxGeometry(1, 1, 1.4),
+    new THREE.MeshStandardMaterial({ color: 0x00d4ff, emissive: 0x0088aa, emissiveIntensity: 0.6 })
+  );
+  joueur.position.set(0, 0.5, 0);
+  scene.add(joueur);
+}
+
+function nettoyerObstacles() {
+  for (const o of obstacles) scene.remove(o.mesh);
+  obstacles = [];
+}
+
+function creerObstacle() {
+  const type = Math.random();
+  if (type < 0.22) {
+    // cristal bonus
+    const m = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.45),
+      new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0xaa7700, emissiveIntensity: 0.8 })
+    );
+    const l = Math.floor(Math.random() * 3);
+    m.position.set(LANES[l], 0.7, -110);
+    scene.add(m);
+    obstacles.push({ mesh: m, lane: l, type: 'bonus' });
+  } else if (type < 0.5) {
+    // barrière basse à sauter (toute la largeur d'une à deux voies)
+    const l = Math.floor(Math.random() * 3);
+    const m = new THREE.Mesh(
+      new THREE.BoxGeometry(2.1, 0.55, 0.4),
+      new THREE.MeshStandardMaterial({ color: 0xff9d5c, emissive: 0x883300, emissiveIntensity: 0.5 })
+    );
+    m.position.set(LANES[l], 0.28, -110);
+    scene.add(m);
+    obstacles.push({ mesh: m, lane: l, type: 'bas' });
+  } else {
+    // blocs hauts : bloquent 1 ou 2 voies
+    const libres = [0, 1, 2];
+    const nb = Math.random() < 0.6 ? 1 : 2;
+    for (let i = 0; i < nb; i++) {
+      const idx = Math.floor(Math.random() * libres.length);
+      const l = libres.splice(idx, 1)[0];
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(1.8, 1.9, 1),
+        new THREE.MeshStandardMaterial({ color: 0xff3355, emissive: 0x660011, emissiveIntensity: 0.5 })
+      );
+      m.position.set(LANES[l], 0.95, -110);
+      scene.add(m);
+      obstacles.push({ mesh: m, lane: l, type: 'haut' });
+    }
+  }
+}
+
+function reset() {
+  nettoyerObstacles();
+  lane = 1; laneCible = 1; vy = 0; enSaut = false;
+  joueur.position.set(0, 0.5, 0);
+  vitesse = 0.42; score = 0; spawn = 0;
+  elScore.textContent = 0;
+}
+
+function maj() {
+  vitesse = Math.min(1.15, vitesse + 0.00018);
+  score += vitesse * 1.8;
+  elScore.textContent = Math.floor(score);
+
+  // voie
+  const cibleX = LANES[laneCible];
+  joueur.position.x += (cibleX - joueur.position.x) * 0.22;
+
+  // saut
+  if (enSaut) {
+    vy -= 0.013;
+    joueur.position.y += vy;
+    if (joueur.position.y <= 0.5) { joueur.position.y = 0.5; enSaut = false; vy = 0; }
+  }
+  joueur.rotation.z += (LANES[laneCible] - joueur.position.x) * -0.05;
+  joueur.rotation.z *= 0.9;
+
+  // lignes de voie
+  for (const l of lignes) {
+    l.position.z += vitesse * 1.0;
+    if (l.position.z > 8) l.position.z -= 160;
+  }
+
+  // obstacles
+  spawn--;
+  if (spawn <= 0) {
+    creerObstacle();
+    spawn = Math.max(28, 60 - vitesse * 28) + Math.random() * 18;
+  }
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i];
+    o.mesh.position.z += vitesse;
+    if (o.type === 'bonus') o.mesh.rotation.y += 0.08;
+
+    if (o.mesh.position.z > -0.9 && o.mesh.position.z < 0.9) {
+      const memeVoie = Math.abs(joueur.position.x - LANES[o.lane]) < 1.1;
+      if (memeVoie) {
+        if (o.type === 'bonus') {
+          score += 100;
+          elScore.textContent = Math.floor(score);
+          scene.remove(o.mesh);
+          obstacles.splice(i, 1);
+          continue;
+        }
+        if (o.type === 'bas' && joueur.position.y < 1.1) { finPartie(); return; }
+        if (o.type === 'haut' && joueur.position.y < 2.0) { finPartie(); return; }
+      }
+    }
+    if (o.mesh.position.z > 8) {
+      scene.remove(o.mesh);
+      obstacles.splice(i, 1);
+    }
+  }
+}
+
+function boucle() {
+  if (!enJeu) return;
+  maj();
+  if (enJeu) {
+    renderer.render(scene, camera);
+    requestAnimationFrame(boucle);
+  }
+}
+
+function finPartie() {
+  enJeu = false;
+  renderer.render(scene, camera);
+  const s = Math.floor(score);
+  if (s > best) { best = s; localStorage.setItem(CLE, best); elBest.textContent = best; }
+  ovTitre.textContent = '💥 Crash !';
+  ovTexte.innerHTML = `Score : <span class="neo">${s}</span> — Record : <span class="neo">${best}</span><br>` +
+    (s >= best && s > 0 ? '🏆 Nouveau record, pilote !' : 'L\'autoroute néon n\'attend que toi…');
+  document.getElementById('btn').textContent = 'Repartir';
+  ov.classList.remove('cache');
+}
+
+document.getElementById('btn').addEventListener('click', () => {
+  reset();
+  ov.classList.add('cache');
+  enJeu = true;
+  requestAnimationFrame(boucle);
+});
+
+function sauter() {
+  if (!enSaut && enJeu) { enSaut = true; vy = 0.24; }
+}
+
+document.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'arrowleft' || k === 'q' || k === 'a') { laneCible = Math.max(0, laneCible - 1); e.preventDefault(); }
+  else if (k === 'arrowright' || k === 'd') { laneCible = Math.min(2, laneCible + 1); e.preventDefault(); }
+  else if (e.code === 'Space' || k === 'arrowup') { sauter(); e.preventDefault(); }
+});
+
+// tactile : balayage gauche/droite/haut
+let tx = 0, ty = 0;
+document.addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, {passive:true});
+document.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+  if (Math.abs(dx) < 30 && Math.abs(dy) < 30) return;
+  if (Math.abs(dx) > Math.abs(dy)) {
+    if (dx > 0) laneCible = Math.min(2, laneCible + 1);
+    else laneCible = Math.max(0, laneCible - 1);
+  } else if (dy < 0) sauter();
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+initScene();
+reset();
+renderer.render(scene, camera);
+</script>
+</body>
+</html>

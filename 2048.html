@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2048 — JeuSolo</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:#0d0f1a; color:#eef0ff;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; }
+  .home { position:fixed; top:14px; left:16px; color:#9aa0c0; text-decoration:none; font-size:14px;
+          background:rgba(255,255,255,.07); padding:8px 14px; border-radius:999px; z-index:20; }
+  .home:hover { background:rgba(255,255,255,.15); color:#fff; }
+  h1 { margin:56px 0 8px; font-size:24px; }
+  .hud { display:flex; gap:14px; margin-bottom:14px; }
+  .boite { background:#161a2e; border:1px solid rgba(255,255,255,.1); border-radius:10px;
+           padding:8px 20px; text-align:center; }
+  .boite small { display:block; color:#9aa0c0; font-size:11px; text-transform:uppercase; letter-spacing:1px; }
+  .boite b { font-size:20px; color:#ffb84d; }
+  #plateau {
+    display:grid; grid-template-columns:repeat(4,86px); grid-template-rows:repeat(4,86px);
+    gap:10px; background:#161a2e; padding:10px; border-radius:14px;
+    border:1px solid rgba(255,255,255,.1); box-shadow:0 10px 40px rgba(0,0,0,.5);
+    touch-action:none; user-select:none;
+  }
+  .tuile {
+    display:flex; align-items:center; justify-content:center; border-radius:8px;
+    font-weight:800; font-size:30px; background:rgba(255,255,255,.05);
+    transition:transform .08s;
+  }
+  .tuile.pop { animation:pop .15s; }
+  @keyframes pop { 0% { transform:scale(.5) } 70% { transform:scale(1.1) } 100% { transform:scale(1) } }
+  .aide { margin-top:14px; color:#5c6285; font-size:13px; }
+  .overlay { position:fixed; inset:0; background:rgba(10,12,22,.85); display:flex; flex-direction:column;
+             align-items:center; justify-content:center; gap:14px; z-index:10; }
+  .overlay h2 { font-size:34px; }
+  .overlay p { color:#9aa0c0; text-align:center; line-height:1.6; padding:0 20px; }
+  .overlay button { background:linear-gradient(90deg,#ffb84d,#ff9d5c); color:#3a2200; font-weight:800;
+                    font-size:17px; padding:12px 40px; border:none; border-radius:999px; cursor:pointer; }
+  .cache { display:none; }
+  .neo { color:#ffd166; font-weight:700; }
+</style>
+</head>
+<body>
+<a class="home" href="index.html">← Accueil</a>
+<h1>🔢 2048</h1>
+<div class="hud">
+  <div class="boite"><small>Score</small><b id="score">0</b></div>
+  <div class="boite"><small>Record</small><b id="best">0</b></div>
+</div>
+<div id="plateau"></div>
+<p class="aide">Flèches ou balayage pour déplacer les tuiles. Deux tuiles identiques fusionnent !</p>
+
+<div class="overlay cache" id="ov">
+  <h2 id="ovTitre"></h2>
+  <p id="ovTexte"></p>
+  <button id="btn">Rejouer</button>
+</div>
+
+<script>
+const plateau = document.getElementById('plateau');
+const elScore = document.getElementById('score'), elBest = document.getElementById('best');
+const ov = document.getElementById('ov'), ovTitre = document.getElementById('ovTitre'), ovTexte = document.getElementById('ovTexte');
+const CLE = 'best_2048';
+let best = +(localStorage.getItem(CLE) || 0);
+elBest.textContent = best;
+
+const STYLES = {
+  2:['#2a2f4a','#cfd3f0'], 4:['#34406b','#eef0ff'], 8:['#ff9d5c','#fff'], 16:['#ff7d3a','#fff'],
+  32:['#ff5c5c','#fff'], 64:['#ff3a3a','#fff'], 128:['#ffd166','#3a2200'], 256:['#ffc94d','#3a2200'],
+  512:['#ffbe33','#3a2200'], 1024:['#00d4ff','#00293a'], 2048:['#00ffa3','#003a26'],
+};
+let grille, score, fini, aGagne, continuer;
+
+function reset() {
+  grille = Array.from({length:4}, () => [0,0,0,0]);
+  score = 0; fini = false; aGagne = false; continuer = false;
+  ajouterTuile(); ajouterTuile();
+  elScore.textContent = 0;
+  ov.classList.add('cache');
+  rendre([]);
+}
+
+function ajouterTuile() {
+  const vides = [];
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) if (!grille[r][c]) vides.push([r,c]);
+  if (!vides.length) return;
+  const [r, c] = vides[Math.floor(Math.random() * vides.length)];
+  grille[r][c] = Math.random() < 0.9 ? 2 : 4;
+  return [r, c];
+}
+
+function glisserLigne(ligne) {
+  let arr = ligne.filter(v => v);
+  let gagne = 0;
+  for (let i = 0; i < arr.length - 1; i++) {
+    if (arr[i] === arr[i+1]) {
+      arr[i] *= 2;
+      gagne += arr[i];
+      if (arr[i] === 2048) aGagne = true;
+      arr.splice(i+1, 1);
+    }
+  }
+  while (arr.length < 4) arr.push(0);
+  return [arr, gagne];
+}
+
+function bouger(dir) { // 0 gauche, 1 droite, 2 haut, 3 bas
+  if (fini) return;
+  const avant = JSON.stringify(grille);
+  let gains = 0;
+  for (let i = 0; i < 4; i++) {
+    let ligne;
+    if (dir === 0) ligne = grille[i].slice();
+    else if (dir === 1) ligne = grille[i].slice().reverse();
+    else if (dir === 2) ligne = [grille[0][i], grille[1][i], grille[2][i], grille[3][i]];
+    else ligne = [grille[3][i], grille[2][i], grille[1][i], grille[0][i]];
+    const [res, g] = glisserLigne(ligne);
+    gains += g;
+    if (dir === 0) grille[i] = res;
+    else if (dir === 1) grille[i] = res.reverse();
+    else if (dir === 2) for (let r = 0; r < 4; r++) grille[r][i] = res[r];
+    else for (let r = 0; r < 4; r++) grille[3-r][i] = res[r];
+  }
+  if (JSON.stringify(grille) === avant) return;
+  score += gains;
+  elScore.textContent = score;
+  if (score > best) { best = score; localStorage.setItem(CLE, best); elBest.textContent = best; }
+  const neuve = ajouterTuile();
+  rendre(neuve ? [neuve] : []);
+  if (aGagne && !continuer) { victoire(); return; }
+  if (bloque()) defaite();
+}
+
+function bloque() {
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+    if (!grille[r][c]) return false;
+    if (c < 3 && grille[r][c] === grille[r][c+1]) return false;
+    if (r < 3 && grille[r][c] === grille[r+1][c]) return false;
+  }
+  return true;
+}
+
+function rendre(nouvelles) {
+  plateau.innerHTML = '';
+  for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+    const v = grille[r][c];
+    const d = document.createElement('div');
+    d.className = 'tuile';
+    if (v) {
+      const [bg, fg] = STYLES[v] || ['#7c5cff','#fff'];
+      d.style.background = bg;
+      d.style.color = fg;
+      d.textContent = v;
+      if (v >= 1024) d.style.fontSize = '24px';
+      if (nouvelles.some(([nr, nc]) => nr === r && nc === c)) d.classList.add('pop');
+    }
+    plateau.appendChild(d);
+  }
+}
+
+function victoire() {
+  ovTitre.textContent = '🎉 2048 atteint !';
+  ovTexte.innerHTML = `Incroyable ! Score : <span class="neo">${score}</span><br>Tu peux continuer pour aller encore plus loin…`;
+  document.getElementById('btn').textContent = 'Continuer';
+  document.getElementById('btn').onclick = () => { continuer = true; ov.classList.add('cache'); remettreBoutons(); };
+  ov.classList.remove('cache');
+}
+
+function defaite() {
+  fini = true;
+  ovTitre.textContent = '😵 Plus aucun coup !';
+  ovTexte.innerHTML = `Score final : <span class="neo">${score}</span> — Record : <span class="neo">${best}</span><br>` +
+    (score >= best && score > 0 ? '🏆 Nouveau record, bravo !' : 'Une nouvelle grille t\'attend…');
+  document.getElementById('btn').textContent = 'Rejouer';
+  remettreBoutons();
+  ov.classList.remove('cache');
+}
+
+function remettreBoutons() {
+  document.getElementById('btn').onclick = () => { if (fini || !aGagne || continuer) reset(); else { continuer = true; ov.classList.add('cache'); } };
+}
+remettreBoutons();
+
+document.addEventListener('keydown', e => {
+  const m = { ArrowLeft:0, ArrowRight:1, ArrowUp:2, ArrowDown:3 };
+  if (e.key in m) { e.preventDefault(); bouger(m[e.key]); }
+});
+
+let tx = 0, ty = 0;
+plateau.addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, {passive:true});
+plateau.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+  if (Math.abs(dx) < 25 && Math.abs(dy) < 25) return;
+  if (Math.abs(dx) > Math.abs(dy)) bouger(dx > 0 ? 1 : 0);
+  else bouger(dy > 0 ? 3 : 2);
+});
+
+reset();
+</script>
+</body>
+</html>

@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Serpent Néon — JeuSolo</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:#0d0f1a; color:#eef0ff;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; }
+  .home { position:fixed; top:14px; left:16px; color:#9aa0c0; text-decoration:none; font-size:14px;
+          background:rgba(255,255,255,.07); padding:8px 14px; border-radius:999px; z-index:20; }
+  .home:hover { background:rgba(255,255,255,.15); color:#fff; }
+  h1 { margin:56px 0 8px; font-size:24px; }
+  .hud { display:flex; gap:26px; margin-bottom:12px; font-size:15px; color:#9aa0c0; }
+  .hud b { color:#00ffa3; font-size:18px; }
+  .hud .r b { color:#ffd166; }
+  canvas { background:#101425; border-radius:12px; border:1px solid rgba(255,255,255,.1);
+           max-width:94vw; height:auto; box-shadow:0 10px 40px rgba(0,0,0,.5); }
+  .overlay { position:fixed; inset:0; background:rgba(10,12,22,.85); display:flex; flex-direction:column;
+             align-items:center; justify-content:center; gap:14px; z-index:10; }
+  .overlay h2 { font-size:34px; }
+  .overlay p { color:#9aa0c0; text-align:center; line-height:1.6; padding:0 20px; }
+  .overlay button { background:linear-gradient(90deg,#00c96b,#00ffa3); color:#062; font-weight:800;
+                    font-size:17px; padding:12px 40px; border:none; border-radius:999px; cursor:pointer; }
+  .overlay button:hover { filter:brightness(1.1); }
+  .cache { display:none; }
+  .neo { color:#ffd166; font-weight:700; }
+</style>
+</head>
+<body>
+<a class="home" href="index.html">← Accueil</a>
+<h1>🐍 Serpent Néon</h1>
+<div class="hud">
+  <span>Score : <b id="score">0</b></span>
+  <span class="r">Record : <b id="best">0</b></span>
+  <span>Vitesse : <b id="vit">1</b></span>
+</div>
+<canvas id="c" width="440" height="440"></canvas>
+
+<div class="overlay" id="ov">
+  <h2 id="ovTitre">🐍 Serpent Néon</h2>
+  <p id="ovTexte">Flèches ou ZQSD / WASD pour te déplacer.<br>Mange les pommes : chacune te fait grandir <span class="neo">et accélérer</span> !</p>
+  <button id="btn">Jouer</button>
+</div>
+
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const T = 22, N = 20; // taille case, nb cases
+const elScore = document.getElementById('score'), elBest = document.getElementById('best'), elVit = document.getElementById('vit');
+const ov = document.getElementById('ov'), ovTitre = document.getElementById('ovTitre'), ovTexte = document.getElementById('ovTexte');
+const CLE = 'best_serpent';
+let best = +(localStorage.getItem(CLE) || 0);
+elBest.textContent = best;
+
+let serpent, dir, dirSuiv, pomme, score, delai, mort, dernierTic = 0, enJeu = false;
+
+function reset() {
+  serpent = [{x:10,y:10},{x:9,y:10},{x:8,y:10}];
+  dir = {x:1,y:0}; dirSuiv = {x:1,y:0};
+  score = 0; delai = 150; mort = false;
+  placerPomme();
+  elScore.textContent = 0; elVit.textContent = 1;
+}
+
+function placerPomme() {
+  do {
+    pomme = { x: Math.floor(Math.random()*N), y: Math.floor(Math.random()*N) };
+  } while (serpent.some(s => s.x === pomme.x && s.y === pomme.y));
+}
+
+function tic() {
+  dir = dirSuiv;
+  const tete = { x: serpent[0].x + dir.x, y: serpent[0].y + dir.y };
+  if (tete.x < 0 || tete.y < 0 || tete.x >= N || tete.y >= N ||
+      serpent.some(s => s.x === tete.x && s.y === tete.y)) {
+    finPartie(); return;
+  }
+  serpent.unshift(tete);
+  if (tete.x === pomme.x && tete.y === pomme.y) {
+    score += 10;
+    elScore.textContent = score;
+    delai = Math.max(65, delai - 3);
+    elVit.textContent = Math.round((150 - delai) / 8.5) + 1;
+    placerPomme();
+  } else {
+    serpent.pop();
+  }
+}
+
+function dessiner() {
+  ctx.fillStyle = '#101425';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.strokeStyle = 'rgba(255,255,255,.03)';
+  for (let i = 1; i < N; i++) {
+    ctx.beginPath(); ctx.moveTo(i*T, 0); ctx.lineTo(i*T, cv.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i*T); ctx.lineTo(cv.width, i*T); ctx.stroke();
+  }
+  // pomme
+  ctx.shadowColor = '#ff5c8a'; ctx.shadowBlur = 14;
+  ctx.fillStyle = '#ff5c8a';
+  ctx.beginPath();
+  ctx.arc(pomme.x*T + T/2, pomme.y*T + T/2, T/2 - 4, 0, Math.PI*2);
+  ctx.fill();
+  // serpent
+  ctx.shadowColor = '#00ffa3';
+  serpent.forEach((s, i) => {
+    const t = i / serpent.length;
+    ctx.shadowBlur = i === 0 ? 16 : 6;
+    ctx.fillStyle = i === 0 ? '#aaffdd' : `rgba(0,${Math.round(255-90*t)},${Math.round(163-60*t)},1)`;
+    const m = i === 0 ? 1 : 2;
+    ctx.fillRect(s.x*T + m, s.y*T + m, T - 2*m, T - 2*m);
+  });
+  ctx.shadowBlur = 0;
+}
+
+function boucle(t) {
+  if (!enJeu) return;
+  if (t - dernierTic >= delai) { dernierTic = t; tic(); }
+  if (!mort) dessiner();
+  requestAnimationFrame(boucle);
+}
+
+function finPartie() {
+  mort = true; enJeu = false;
+  if (score > best) { best = score; localStorage.setItem(CLE, best); elBest.textContent = best; }
+  ovTitre.textContent = '💀 Perdu !';
+  ovTexte.innerHTML = `Score : <span class="neo">${score}</span> — Record : <span class="neo">${best}</span><br>` +
+    (score >= best && score > 0 ? '🏆 Nouveau record, bravo !' : 'Tu peux faire mieux… encore une partie ?');
+  document.getElementById('btn').textContent = 'Rejouer';
+  ov.classList.remove('cache');
+}
+
+document.getElementById('btn').addEventListener('click', () => {
+  reset();
+  ov.classList.add('cache');
+  enJeu = true; dernierTic = 0;
+  requestAnimationFrame(boucle);
+});
+
+document.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  let d = null;
+  if (k === 'arrowup' || k === 'z' || k === 'w') d = {x:0,y:-1};
+  else if (k === 'arrowdown' || k === 's') d = {x:0,y:1};
+  else if (k === 'arrowleft' || k === 'q' || k === 'a') d = {x:-1,y:0};
+  else if (k === 'arrowright' || k === 'd') d = {x:1,y:0};
+  if (d) {
+    e.preventDefault();
+    if (d.x !== -dir.x || d.y !== -dir.y) dirSuiv = d;
+  }
+});
+
+// contrôle tactile (balayage)
+let tx = 0, ty = 0;
+cv.addEventListener('touchstart', e => { tx = e.touches[0].clientX; ty = e.touches[0].clientY; }, {passive:true});
+cv.addEventListener('touchend', e => {
+  const dx = e.changedTouches[0].clientX - tx, dy = e.changedTouches[0].clientY - ty;
+  let d;
+  if (Math.abs(dx) > Math.abs(dy)) d = dx > 0 ? {x:1,y:0} : {x:-1,y:0};
+  else d = dy > 0 ? {x:0,y:1} : {x:0,y:-1};
+  if (d.x !== -dir.x || d.y !== -dir.y) dirSuiv = d;
+});
+
+reset();
+dessiner();
+</script>
+</body>
+</html>

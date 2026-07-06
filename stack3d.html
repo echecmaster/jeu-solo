@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tour 3D — JeuSolo</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:#0a1420; color:#eef0ff; overflow:hidden; }
+  .home { position:fixed; top:14px; left:16px; color:#cfd3f0; text-decoration:none; font-size:14px;
+          background:rgba(0,0,0,.4); padding:8px 14px; border-radius:999px; z-index:20; }
+  .home:hover { background:rgba(0,0,0,.7); color:#fff; }
+  .hud { position:fixed; top:14px; right:16px; display:flex; gap:20px; z-index:20;
+         background:rgba(0,0,0,.4); padding:8px 18px; border-radius:999px; font-size:14px; color:#cfd3f0; }
+  .hud b { color:#00ffa3; }
+  .hud .r b { color:#ffd166; }
+  #combo { position:fixed; top:70px; left:50%; transform:translateX(-50%); font-size:22px; font-weight:800;
+           color:#ffd166; opacity:0; transition:opacity .3s; z-index:20; text-shadow:0 2px 12px rgba(0,0,0,.6); }
+  .overlay { position:fixed; inset:0; background:rgba(6,14,22,.85); display:flex; flex-direction:column;
+             align-items:center; justify-content:center; gap:14px; z-index:30; }
+  .overlay h2 { font-size:38px; }
+  .overlay p { color:#9aa0c0; text-align:center; line-height:1.7; padding:0 20px; }
+  .overlay button { background:linear-gradient(90deg,#00c96b,#00ffa3); color:#062; font-weight:800;
+                    font-size:18px; padding:14px 46px; border:none; border-radius:999px; cursor:pointer; }
+  .overlay button:hover { filter:brightness(1.1); }
+  .cache { display:none; }
+  .neo { color:#ffd166; font-weight:700; }
+</style>
+</head>
+<body>
+<a class="home" href="index.html">← Accueil</a>
+<div class="hud">
+  <span>Étages : <b id="score">0</b></span>
+  <span class="r">Record : <b id="best">0</b></span>
+</div>
+<div id="combo"></div>
+
+<div class="overlay" id="ov">
+  <h2 id="ovTitre">🗼 Tour 3D</h2>
+  <p id="ovTexte">Clique, touche l'écran ou appuie sur <span class="neo">Espace</span> pour poser le bloc.<br>
+  Ce qui dépasse est coupé… La tour rétrécit à chaque erreur !<br>
+  Vise le placement <span class="neo">parfait</span> pour enchaîner les combos.</p>
+  <button id="btn">Construire</button>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const elScore = document.getElementById('score'), elBest = document.getElementById('best'), elCombo = document.getElementById('combo');
+const ov = document.getElementById('ov'), ovTitre = document.getElementById('ovTitre'), ovTexte = document.getElementById('ovTexte');
+const CLE = 'best_stack3d';
+let best = +(localStorage.getItem(CLE) || 0);
+elBest.textContent = best;
+
+const EPAISSEUR = 0.6, TAILLE = 3, AMPLITUDE = 4.5;
+let scene, camera, renderer;
+let pile = [], chutes = [], courant = null, axe = 'x', temps = 0, vitesseOsc;
+let score, combo, teinte, enJeu = false, camY, viseeY;
+
+function couleur(n) {
+  const c = new THREE.Color();
+  c.setHSL(((teinte + n * 9) % 360) / 360, 0.62, 0.55);
+  return c;
+}
+
+function initScene() {
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 200);
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.setClearColor(0x0a1420);
+  document.body.appendChild(renderer.domElement);
+
+  scene.add(new THREE.HemisphereLight(0xbbccff, 0x223344, 0.95));
+  const dl = new THREE.DirectionalLight(0xffffff, 0.75);
+  dl.position.set(8, 14, 6);
+  scene.add(dl);
+}
+
+function bloc(sx, sz, x, y, z, coul) {
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(sx, EPAISSEUR, sz),
+    new THREE.MeshStandardMaterial({ color: coul })
+  );
+  m.position.set(x, y, z);
+  scene.add(m);
+  return m;
+}
+
+function reset() {
+  for (const b of pile) scene.remove(b.mesh);
+  for (const c of chutes) scene.remove(c.mesh);
+  if (courant) scene.remove(courant.mesh);
+  pile = []; chutes = []; courant = null;
+  score = 0; combo = 0;
+  teinte = Math.random() * 360;
+  axe = 'x'; temps = 0; vitesseOsc = 0.026;
+  elScore.textContent = 0;
+
+  // socle
+  const base = bloc(TAILLE, TAILLE, 0, 0, 0, couleur(0));
+  pile.push({ mesh: base, sx: TAILLE, sz: TAILLE });
+  // fondations décoratives
+  for (let i = 1; i <= 4; i++) {
+    const f = bloc(TAILLE, TAILLE, 0, -i * EPAISSEUR, 0, couleur(-i));
+    chutes.push({ mesh: f, fixe: true });
+  }
+
+  camY = 4; viseeY = 0;
+  camera.position.set(7, camY, 7);
+  camera.lookAt(0, viseeY, 0);
+
+  nouveauBloc();
+}
+
+function nouveauBloc() {
+  const prev = pile[pile.length - 1];
+  axe = axe === 'x' ? 'z' : 'x';
+  const y = pile.length * EPAISSEUR;
+  const m = bloc(prev.sx, prev.sz, prev.mesh.position.x, y, prev.mesh.position.z, couleur(pile.length));
+  m.position[axe] = -AMPLITUDE;
+  courant = { mesh: m, sx: prev.sx, sz: prev.sz };
+  temps = -Math.PI / 2; // départ à -AMPLITUDE
+  vitesseOsc = Math.min(0.055, 0.026 + pile.length * 0.0007);
+}
+
+function poser() {
+  if (!courant || !enJeu) return;
+  const prev = pile[pile.length - 1];
+  const delta = courant.mesh.position[axe] - prev.mesh.position[axe];
+  const taillePrev = axe === 'x' ? prev.sx : prev.sz;
+  const recouvrement = taillePrev - Math.abs(delta);
+
+  if (recouvrement <= 0.02) {
+    // raté : le bloc tombe
+    chutes.push({ mesh: courant.mesh, vy: 0, vr: (Math.random()-.5)*0.1 });
+    courant = null;
+    finPartie();
+    return;
+  }
+
+  const parfait = Math.abs(delta) < 0.12;
+  if (parfait) {
+    combo++;
+    courant.mesh.position[axe] = prev.mesh.position[axe];
+    afficherCombo(combo > 1 ? `✨ PARFAIT ×${combo} !` : '✨ Parfait !');
+  } else {
+    combo = 0;
+    // découpe
+    const nouvelleTaille = recouvrement;
+    const centre = prev.mesh.position[axe] + delta / 2;
+    const tailleCoupe = Math.abs(delta);
+    const centreCoupe = centre + Math.sign(delta) * (nouvelleTaille / 2 + tailleCoupe / 2);
+
+    // remplace le bloc courant par sa partie posée
+    scene.remove(courant.mesh);
+    const sx = axe === 'x' ? nouvelleTaille : courant.sx;
+    const sz = axe === 'z' ? nouvelleTaille : courant.sz;
+    const y = courant.mesh.position.y;
+    const px = axe === 'x' ? centre : courant.mesh.position.x;
+    const pz = axe === 'z' ? centre : courant.mesh.position.z;
+    const coul = courant.mesh.material.color;
+    courant = { mesh: bloc(sx, sz, px, y, pz, coul), sx, sz };
+
+    // partie coupée qui tombe
+    const csx = axe === 'x' ? tailleCoupe : sx;
+    const csz = axe === 'z' ? tailleCoupe : sz;
+    const cx = axe === 'x' ? centreCoupe : px;
+    const czz = axe === 'z' ? centreCoupe : pz;
+    const chute = bloc(csx, csz, cx, y, czz, coul);
+    chutes.push({ mesh: chute, vy: 0, vr: (Math.random()-.5)*0.12 });
+  }
+
+  pile.push(courant);
+  score = pile.length - 1;
+  if (combo > 1) score += 0; // le score reste le nb d'étages, le combo est le style !
+  elScore.textContent = score;
+  if (score > best) { best = score; localStorage.setItem(CLE, best); elBest.textContent = best; }
+  courant = null;
+  nouveauBloc();
+}
+
+let comboTimer = null;
+function afficherCombo(txt) {
+  elCombo.textContent = txt;
+  elCombo.style.opacity = 1;
+  clearTimeout(comboTimer);
+  comboTimer = setTimeout(() => { elCombo.style.opacity = 0; }, 900);
+}
+
+function maj() {
+  if (courant) {
+    temps += vitesseOsc;
+    courant.mesh.position[axe] = Math.sin(temps) * AMPLITUDE;
+  }
+  // blocs qui tombent
+  for (let i = chutes.length - 1; i >= 0; i--) {
+    const c = chutes[i];
+    if (c.fixe) continue;
+    c.vy -= 0.018;
+    c.mesh.position.y += c.vy;
+    c.mesh.rotation.x += c.vr;
+    c.mesh.rotation.z += c.vr;
+    if (c.mesh.position.y < -20) {
+      scene.remove(c.mesh);
+      chutes.splice(i, 1);
+    }
+  }
+  // caméra qui suit la tour
+  const hauteur = pile.length * EPAISSEUR;
+  camY += (hauteur + 3.6 - camY) * 0.06;
+  viseeY += (hauteur - 1 - viseeY) * 0.06;
+  camera.position.set(7, camY, 7);
+  camera.lookAt(0, viseeY, 0);
+}
+
+function boucle() {
+  maj();
+  renderer.render(scene, camera);
+  if (enJeu || chutes.some(c => !c.fixe)) requestAnimationFrame(boucle);
+}
+
+function finPartie() {
+  enJeu = false;
+  ovTitre.textContent = '🏗️ La tour s\'arrête là !';
+  ovTexte.innerHTML = `Hauteur : <span class="neo">${score}</span> étage${score>1?'s':''} — Record : <span class="neo">${best}</span><br>` +
+    (score >= best && score > 0 ? '🏆 Nouveau record d\'architecte !' : 'Un placement parfait, et tout devient possible…');
+  document.getElementById('btn').textContent = 'Reconstruire';
+  setTimeout(() => ov.classList.remove('cache'), 700);
+}
+
+document.getElementById('btn').addEventListener('click', e => {
+  e.stopPropagation();
+  reset();
+  ov.classList.add('cache');
+  enJeu = true;
+  requestAnimationFrame(boucle);
+});
+
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); poser(); }
+});
+document.addEventListener('pointerdown', e => {
+  if (e.target.closest('.overlay') || e.target.closest('.home')) return;
+  poser();
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+initScene();
+reset();
+renderer.render(scene, camera);
+</script>
+</body>
+</html>

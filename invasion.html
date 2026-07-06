@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Invasion Spatiale — JeuSolo</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:#0d0f1a; color:#eef0ff;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; }
+  .home { position:fixed; top:14px; left:16px; color:#9aa0c0; text-decoration:none; font-size:14px;
+          background:rgba(255,255,255,.07); padding:8px 14px; border-radius:999px; z-index:20; }
+  .home:hover { background:rgba(255,255,255,.15); color:#fff; }
+  h1 { margin:56px 0 8px; font-size:24px; }
+  .hud { display:flex; gap:26px; margin-bottom:12px; font-size:15px; color:#9aa0c0; }
+  .hud b { color:#00d4ff; font-size:18px; }
+  .hud .r b { color:#ffd166; }
+  .hud .v b { color:#ff5c8a; }
+  canvas { background:#080a18; border-radius:12px; border:1px solid rgba(255,255,255,.1);
+           max-width:94vw; height:auto; box-shadow:0 10px 40px rgba(0,0,0,.5); touch-action:none; }
+  .overlay { position:fixed; inset:0; background:rgba(10,12,22,.85); display:flex; flex-direction:column;
+             align-items:center; justify-content:center; gap:14px; z-index:10; }
+  .overlay h2 { font-size:34px; }
+  .overlay p { color:#9aa0c0; text-align:center; line-height:1.6; padding:0 20px; }
+  .overlay button { background:linear-gradient(90deg,#00b4ff,#00d4ff); color:#00293a; font-weight:800;
+                    font-size:17px; padding:12px 40px; border:none; border-radius:999px; cursor:pointer; }
+  .cache { display:none; }
+  .neo { color:#ffd166; font-weight:700; }
+</style>
+</head>
+<body>
+<a class="home" href="index.html">← Accueil</a>
+<h1>👾 Invasion Spatiale</h1>
+<div class="hud">
+  <span>Score : <b id="score">0</b></span>
+  <span class="r">Record : <b id="best">0</b></span>
+  <span>Vague : <b id="vague">1</b></span>
+  <span class="v">Vies : <b id="vies">❤❤❤</b></span>
+</div>
+<canvas id="c" width="560" height="620"></canvas>
+
+<div class="overlay" id="ov">
+  <h2 id="ovTitre">👾 Invasion Spatiale</h2>
+  <p id="ovTexte">← → ou Q/D pour bouger, <span class="neo">Espace ou clic</span> pour tirer.<br>Détruis la flotte avant qu'elle n'atteigne le sol.<br>Chaque vague est plus rapide !</p>
+  <button id="btn">Défendre la Terre</button>
+</div>
+
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 560, H = 620;
+const elScore = document.getElementById('score'), elBest = document.getElementById('best'),
+      elVague = document.getElementById('vague'), elVies = document.getElementById('vies');
+const ov = document.getElementById('ov'), ovTitre = document.getElementById('ovTitre'), ovTexte = document.getElementById('ovTexte');
+const CLE = 'best_invasion';
+let best = +(localStorage.getItem(CLE) || 0);
+elBest.textContent = best;
+
+const COULEURS_ALIEN = ['#ff5c8a', '#b45cff', '#37b6ff', '#00ffa3'];
+let joueur, aliens, tirs, tirsAliens, particules, etoiles, score, vies, vague, dx, dernierTir, dernierTirAlien, enJeu = false;
+let gauche = false, droite = false, feu = false, invincible = 0;
+
+function nouvelleVague() {
+  aliens = [];
+  for (let r = 0; r < 4; r++)
+    for (let c = 0; c < 8; c++)
+      aliens.push({ x: 60 + c * 56, y: 70 + r * 44, w: 32, h: 24, r, anim: 0 });
+  dx = (0.5 + vague * 0.18) * (Math.random() < 0.5 ? 1 : -1);
+  elVague.textContent = vague;
+}
+
+function reset() {
+  joueur = { x: W/2 - 20, y: H - 52, w: 40, h: 22 };
+  tirs = []; tirsAliens = []; particules = [];
+  score = 0; vies = 3; vague = 1;
+  dernierTir = 0; dernierTirAlien = 0; invincible = 0;
+  etoiles = Array.from({length:60}, () => ({ x: Math.random()*W, y: Math.random()*H, v: 0.3 + Math.random()*0.8 }));
+  nouvelleVague();
+  elScore.textContent = 0;
+  elVies.textContent = '❤❤❤';
+}
+
+function exploser(x, y, coul, n) {
+  for (let i = 0; i < n; i++)
+    particules.push({ x, y, vx: (Math.random()-.5)*6, vy: (Math.random()-.5)*6, vie: 30, coul });
+}
+
+function maj(t) {
+  // joueur
+  if (gauche) joueur.x -= 6;
+  if (droite) joueur.x += 6;
+  joueur.x = Math.max(6, Math.min(W - joueur.w - 6, joueur.x));
+  if (invincible > 0) invincible--;
+
+  // tir joueur
+  if (feu && t - dernierTir > 320 && tirs.length < 3) {
+    dernierTir = t;
+    tirs.push({ x: joueur.x + joueur.w/2, y: joueur.y - 6 });
+  }
+  for (const tir of tirs) tir.y -= 9;
+  tirs = tirs.filter(tir => tir.y > -20);
+
+  // aliens
+  const vifs = aliens.length;
+  const facteur = 1 + (32 - vifs) * 0.035;
+  let bord = false;
+  for (const a of aliens) {
+    a.x += dx * facteur;
+    a.anim = (a.anim + 1) % 60;
+    if (a.x < 10 || a.x + a.w > W - 10) bord = true;
+  }
+  if (bord) {
+    dx = -dx * 1.02;
+    for (const a of aliens) { a.y += 16; a.x += dx * facteur; }
+  }
+
+  // tir alien
+  const cadence = Math.max(320, 950 - vague * 60 - (32 - vifs) * 12);
+  if (aliens.length && t - dernierTirAlien > cadence) {
+    dernierTirAlien = t;
+    const a = aliens[Math.floor(Math.random() * aliens.length)];
+    tirsAliens.push({ x: a.x + a.w/2, y: a.y + a.h, v: 3.5 + vague * 0.3 });
+  }
+  for (const ta of tirsAliens) ta.y += ta.v;
+  tirsAliens = tirsAliens.filter(ta => ta.y < H + 20);
+
+  // collisions tirs joueur → aliens
+  for (const tir of tirs) {
+    for (let i = aliens.length - 1; i >= 0; i--) {
+      const a = aliens[i];
+      if (tir.x > a.x && tir.x < a.x + a.w && tir.y > a.y && tir.y < a.y + a.h) {
+        score += (4 - a.r) * 10;
+        elScore.textContent = score;
+        exploser(a.x + a.w/2, a.y + a.h/2, COULEURS_ALIEN[a.r], 12);
+        aliens.splice(i, 1);
+        tir.y = -100;
+        break;
+      }
+    }
+  }
+
+  // collisions tirs aliens → joueur
+  if (invincible <= 0) {
+    for (const ta of tirsAliens) {
+      if (ta.x > joueur.x && ta.x < joueur.x + joueur.w && ta.y > joueur.y && ta.y < joueur.y + joueur.h) {
+        ta.y = H + 100;
+        vies--;
+        elVies.textContent = '❤'.repeat(Math.max(0, vies));
+        exploser(joueur.x + joueur.w/2, joueur.y, '#00d4ff', 20);
+        invincible = 90;
+        if (vies <= 0) { finPartie(); return; }
+      }
+    }
+  }
+
+  // aliens atteignent le bas
+  for (const a of aliens) {
+    if (a.y + a.h >= joueur.y - 6) { finPartie(); return; }
+  }
+
+  // vague terminée
+  if (!aliens.length) {
+    score += 100 * vague;
+    vague++;
+    elScore.textContent = score;
+    tirsAliens = [];
+    nouvelleVague();
+  }
+
+  for (const e of etoiles) { e.y += e.v; if (e.y > H) { e.y = 0; e.x = Math.random()*W; } }
+  particules = particules.filter(p => p.vie > 0);
+  for (const p of particules) { p.x += p.vx; p.y += p.vy; p.vie--; }
+}
+
+function dessinerAlien(a) {
+  ctx.fillStyle = COULEURS_ALIEN[a.r];
+  const o = a.anim < 30 ? 0 : 2;
+  ctx.fillRect(a.x + 4, a.y, a.w - 8, a.h - 8);
+  ctx.fillRect(a.x, a.y + 4, a.w, a.h - 14);
+  ctx.fillRect(a.x + 2 - o, a.y + a.h - 8, 6, 8);
+  ctx.fillRect(a.x + a.w - 8 + o, a.y + a.h - 8, 6, 8);
+  ctx.fillStyle = '#080a18';
+  ctx.fillRect(a.x + 8, a.y + 6, 5, 5);
+  ctx.fillRect(a.x + a.w - 13, a.y + 6, 5, 5);
+}
+
+function dessiner() {
+  ctx.fillStyle = '#080a18';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,.5)';
+  for (const e of etoiles) ctx.fillRect(e.x, e.y, 1.6, 1.6);
+
+  for (const a of aliens) dessinerAlien(a);
+
+  // tirs
+  ctx.fillStyle = '#00ffa3';
+  ctx.shadowColor = '#00ffa3'; ctx.shadowBlur = 8;
+  for (const t of tirs) ctx.fillRect(t.x - 2, t.y - 10, 4, 12);
+  ctx.fillStyle = '#ff5c8a';
+  ctx.shadowColor = '#ff5c8a';
+  for (const ta of tirsAliens) ctx.fillRect(ta.x - 2, ta.y, 4, 12);
+  ctx.shadowBlur = 0;
+
+  // particules
+  for (const p of particules) {
+    ctx.globalAlpha = p.vie / 30;
+    ctx.fillStyle = p.coul;
+    ctx.fillRect(p.x, p.y, 3, 3);
+  }
+  ctx.globalAlpha = 1;
+
+  // vaisseau
+  if (invincible <= 0 || Math.floor(invincible / 6) % 2 === 0) {
+    ctx.fillStyle = '#00d4ff';
+    ctx.shadowColor = '#00d4ff'; ctx.shadowBlur = 12;
+    ctx.beginPath();
+    ctx.moveTo(joueur.x + joueur.w/2, joueur.y);
+    ctx.lineTo(joueur.x + joueur.w, joueur.y + joueur.h);
+    ctx.lineTo(joueur.x, joueur.y + joueur.h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#aef';
+    ctx.fillRect(joueur.x + joueur.w/2 - 3, joueur.y + 8, 6, 8);
+  }
+}
+
+let derniereFrame = 0;
+function boucle(t) {
+  if (!enJeu) return;
+  maj(t);
+  if (enJeu) { dessiner(); requestAnimationFrame(boucle); }
+}
+
+function finPartie() {
+  enJeu = false;
+  if (score > best) { best = score; localStorage.setItem(CLE, best); elBest.textContent = best; }
+  ovTitre.textContent = '👾 La Terre est tombée…';
+  ovTexte.innerHTML = `Score : <span class="neo">${score}</span> (vague ${vague}) — Record : <span class="neo">${best}</span><br>` +
+    (score >= best && score > 0 ? '🏆 Nouveau record, commandant !' : 'L\'humanité compte sur toi. Réessaie !');
+  document.getElementById('btn').textContent = 'Contre-attaquer';
+  ov.classList.remove('cache');
+}
+
+document.getElementById('btn').addEventListener('click', () => {
+  reset();
+  ov.classList.add('cache');
+  enJeu = true;
+  requestAnimationFrame(boucle);
+});
+
+document.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'arrowleft' || k === 'q' || k === 'a') { gauche = true; e.preventDefault(); }
+  if (k === 'arrowright' || k === 'd') { droite = true; e.preventDefault(); }
+  if (e.code === 'Space') { feu = true; e.preventDefault(); }
+});
+document.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'arrowleft' || k === 'q' || k === 'a') gauche = false;
+  if (k === 'arrowright' || k === 'd') droite = false;
+  if (e.code === 'Space') feu = false;
+});
+cv.addEventListener('mousedown', () => { feu = true; });
+cv.addEventListener('mouseup', () => { feu = false; });
+cv.addEventListener('mousemove', e => {
+  if (!enJeu) return;
+  const r = cv.getBoundingClientRect();
+  joueur.x = Math.max(6, Math.min(W - joueur.w - 6, (e.clientX - r.left) * (W / r.width) - joueur.w/2));
+});
+cv.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect();
+  joueur.x = Math.max(6, Math.min(W - joueur.w - 6, (e.touches[0].clientX - r.left) * (W / r.width) - joueur.w/2));
+}, {passive:false});
+cv.addEventListener('touchstart', () => { feu = true; }, {passive:true});
+cv.addEventListener('touchend', () => { feu = false; });
+
+reset();
+dessiner();
+</script>
+</body>
+</html>

@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Course Infinie — JeuSolo</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:#0d0f1a; color:#eef0ff;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; }
+  .home { position:fixed; top:14px; left:16px; color:#9aa0c0; text-decoration:none; font-size:14px;
+          background:rgba(255,255,255,.07); padding:8px 14px; border-radius:999px; z-index:20; }
+  .home:hover { background:rgba(255,255,255,.15); color:#fff; }
+  h1 { margin:56px 0 8px; font-size:24px; }
+  .hud { display:flex; gap:26px; margin-bottom:12px; font-size:15px; color:#9aa0c0; }
+  .hud b { color:#ffd166; font-size:18px; }
+  canvas { border-radius:12px; border:1px solid rgba(255,255,255,.1); max-width:94vw; height:auto;
+           box-shadow:0 10px 40px rgba(0,0,0,.5); touch-action:none; }
+  .overlay { position:fixed; inset:0; background:rgba(10,12,22,.85); display:flex; flex-direction:column;
+             align-items:center; justify-content:center; gap:14px; z-index:10; }
+  .overlay h2 { font-size:34px; }
+  .overlay p { color:#9aa0c0; text-align:center; line-height:1.6; padding:0 20px; }
+  .overlay button { background:linear-gradient(90deg,#ffd166,#ff9d5c); color:#3a2200; font-weight:800;
+                    font-size:17px; padding:12px 40px; border:none; border-radius:999px; cursor:pointer; }
+  .cache { display:none; }
+  .neo { color:#ffd166; font-weight:700; }
+</style>
+</head>
+<body>
+<a class="home" href="index.html">← Accueil</a>
+<h1>🦖 Course Infinie</h1>
+<div class="hud">
+  <span>Score : <b id="score">0</b></span>
+  <span>Record : <b id="best">0</b></span>
+</div>
+<canvas id="c" width="800" height="260"></canvas>
+
+<div class="overlay" id="ov">
+  <h2 id="ovTitre">🦖 Course Infinie</h2>
+  <p id="ovTexte"><span class="neo">Espace / ↑ / clic</span> : sauter — <span class="neo">↓</span> : se baisser.<br>Évite les cactus et les ptéros. La vitesse augmente sans arrêt !</p>
+  <button id="btn">Courir !</button>
+</div>
+
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 800, H = 260, SOL = 210;
+const elScore = document.getElementById('score'), elBest = document.getElementById('best');
+const ov = document.getElementById('ov'), ovTitre = document.getElementById('ovTitre'), ovTexte = document.getElementById('ovTexte');
+const CLE = 'best_runner';
+let best = +(localStorage.getItem(CLE) || 0);
+elBest.textContent = best;
+
+let dino, obstacles, nuages, vitesse, dist, score, prochainObs, frame, enJeu = false, baisse = false;
+
+function reset() {
+  dino = { x: 60, y: SOL - 46, w: 38, h: 46, vy: 0, auSol: true };
+  obstacles = [];
+  nuages = [{x:150,y:40},{x:420,y:70},{x:650,y:30}];
+  vitesse = 6; dist = 0; score = 0; frame = 0;
+  prochainObs = 60;
+  elScore.textContent = 0;
+}
+
+function sauter() {
+  if (!enJeu) return;
+  if (dino.auSol) { dino.vy = -12; dino.auSol = false; }
+}
+
+function nouvelObstacle() {
+  const r = Math.random();
+  if (score > 250 && r < 0.3) {
+    // ptéro : bas (il faut sauter ou se baisser) ou haut (passe au-dessus)
+    const basY = Math.random() < 0.6;
+    obstacles.push({ x: W + 20, y: basY ? SOL - 81 : SOL - 130, w: 38, h: 26, type: 'ptero', bat: 0 });
+  } else if (r < 0.55) {
+    obstacles.push({ x: W + 20, y: SOL - 40, w: 20, h: 40, type: 'cactus' });
+  } else if (r < 0.8) {
+    obstacles.push({ x: W + 20, y: SOL - 52, w: 26, h: 52, type: 'cactus' });
+  } else {
+    obstacles.push({ x: W + 20, y: SOL - 40, w: 46, h: 40, type: 'cactus' });
+  }
+  prochainObs = Math.floor((55 + Math.random() * 65) * (6 / vitesse));
+}
+
+function maj() {
+  frame++;
+  vitesse = Math.min(14, 6 + dist * 0.00012);
+  dist += vitesse;
+  score = Math.floor(dist / 12);
+  elScore.textContent = score;
+
+  // dino
+  dino.vy += 0.6;
+  dino.y += dino.vy;
+  if (dino.y >= SOL - dino.h) { dino.y = SOL - dino.h; dino.vy = 0; dino.auSol = true; }
+  dino.h = (baisse && dino.auSol) ? 26 : 46;
+  if (dino.auSol) dino.y = SOL - dino.h;
+
+  if (--prochainObs <= 0) nouvelObstacle();
+  for (const o of obstacles) {
+    o.x -= vitesse;
+    if (o.type === 'ptero') o.bat = (o.bat + 1) % 30;
+    if (dino.x + 6 < o.x + o.w && dino.x + dino.w - 6 > o.x &&
+        dino.y + 4 < o.y + o.h && dino.y + dino.h - 2 > o.y) {
+      finPartie(); return;
+    }
+  }
+  obstacles = obstacles.filter(o => o.x > -60);
+
+  for (const n of nuages) {
+    n.x -= vitesse * 0.25;
+    if (n.x < -60) { n.x = W + 40; n.y = 20 + Math.random() * 70; }
+  }
+}
+
+function dessiner() {
+  const nuit = Math.floor(score / 500) % 2 === 1;
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  if (nuit) { g.addColorStop(0, '#0a0d24'); g.addColorStop(1, '#141a3a'); }
+  else { g.addColorStop(0, '#2a3550'); g.addColorStop(1, '#3a2a3a'); }
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  // lune / soleil
+  ctx.fillStyle = nuit ? '#e8e8f0' : '#ffd166';
+  ctx.beginPath(); ctx.arc(W - 90, 50, 20, 0, Math.PI * 2); ctx.fill();
+  if (nuit) { ctx.fillStyle = '#0a0d24'; ctx.beginPath(); ctx.arc(W - 82, 45, 17, 0, Math.PI*2); ctx.fill(); }
+  // nuages
+  ctx.fillStyle = 'rgba(255,255,255,.18)';
+  for (const n of nuages) {
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, 14, 0, Math.PI*2);
+    ctx.arc(n.x + 16, n.y - 5, 11, 0, Math.PI*2);
+    ctx.arc(n.x + 30, n.y, 12, 0, Math.PI*2);
+    ctx.fill();
+  }
+  // sol
+  ctx.strokeStyle = '#8a7a5c';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, SOL); ctx.lineTo(W, SOL); ctx.stroke();
+  ctx.fillStyle = 'rgba(200,180,140,.3)';
+  for (let i = 0; i < 12; i++) {
+    const x = ((i * 90 - dist) % (W + 60) + W + 60) % (W + 60) - 30;
+    ctx.fillRect(x, SOL + 8 + (i % 3) * 9, 14 + (i % 4) * 5, 2);
+  }
+  // obstacles
+  for (const o of obstacles) {
+    if (o.type === 'cactus') {
+      ctx.fillStyle = '#00c96b';
+      ctx.beginPath();
+      ctx.roundRect(o.x + o.w/2 - 6, o.y, 12, o.h, 4);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.roundRect(o.x, o.y + 10, 8, o.h * 0.4, 3);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.roundRect(o.x + o.w - 8, o.y + 14, 8, o.h * 0.35, 3);
+      ctx.fill();
+      if (o.w > 40) { ctx.beginPath(); ctx.roundRect(o.x + o.w/2 + 10, o.y + 6, 10, o.h - 6, 3); ctx.fill(); }
+    } else {
+      ctx.fillStyle = '#b45cff';
+      const aile = o.bat < 15 ? -8 : 8;
+      ctx.beginPath();
+      ctx.moveTo(o.x, o.y + 13);
+      ctx.lineTo(o.x + 14, o.y + 8);
+      ctx.lineTo(o.x + 16, o.y + aile);
+      ctx.lineTo(o.x + 22, o.y + 8);
+      ctx.lineTo(o.x + 38, o.y + 13);
+      ctx.lineTo(o.x + 22, o.y + 20);
+      ctx.lineTo(o.x + 8, o.y + 18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(o.x + 4, o.y + 12, 3, 3);
+    }
+  }
+  // dino
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.roundRect(dino.x, dino.y, dino.w, dino.h, 6);
+  ctx.fill();
+  // tête
+  ctx.beginPath();
+  ctx.roundRect(dino.x + dino.w - 14, dino.y - 8, 22, 18, 5);
+  ctx.fill();
+  ctx.fillStyle = '#222';
+  ctx.fillRect(dino.x + dino.w + 1, dino.y - 3, 3, 3);
+  // pattes animées
+  ctx.fillStyle = '#e0b455';
+  const pas = dino.auSol ? Math.floor(frame / 6) % 2 : 0;
+  ctx.fillRect(dino.x + 6, dino.y + dino.h - 4, 8, pas === 0 ? 8 : 4);
+  ctx.fillRect(dino.x + 24, dino.y + dino.h - 4, 8, pas === 1 ? 8 : 4);
+}
+
+function boucle() {
+  if (!enJeu) return;
+  maj();
+  if (enJeu) { dessiner(); requestAnimationFrame(boucle); }
+}
+
+function finPartie() {
+  enJeu = false;
+  if (score > best) { best = score; localStorage.setItem(CLE, best); elBest.textContent = best; }
+  ovTitre.textContent = '💥 Collision !';
+  ovTexte.innerHTML = `Score : <span class="neo">${score}</span> — Record : <span class="neo">${best}</span><br>` +
+    (score >= best && score > 0 ? '🏆 Nouveau record, bravo !' : 'Le désert n\'a pas dit son dernier mot…');
+  document.getElementById('btn').textContent = 'Recourir !';
+  ov.classList.remove('cache');
+}
+
+document.getElementById('btn').addEventListener('click', () => {
+  reset();
+  ov.classList.add('cache');
+  enJeu = true;
+  requestAnimationFrame(boucle);
+});
+
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' || e.key === 'ArrowUp') { e.preventDefault(); sauter(); }
+  if (e.key === 'ArrowDown') { e.preventDefault(); baisse = true; }
+});
+document.addEventListener('keyup', e => {
+  if (e.key === 'ArrowDown') baisse = false;
+});
+cv.addEventListener('mousedown', sauter);
+cv.addEventListener('touchstart', e => { e.preventDefault(); sauter(); }, {passive:false});
+
+reset();
+dessiner();
+</script>
+</body>
+</html>

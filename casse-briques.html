@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Casse-Briques — JeuSolo</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:#0d0f1a; color:#eef0ff;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; }
+  .home { position:fixed; top:14px; left:16px; color:#9aa0c0; text-decoration:none; font-size:14px;
+          background:rgba(255,255,255,.07); padding:8px 14px; border-radius:999px; z-index:20; }
+  .home:hover { background:rgba(255,255,255,.15); color:#fff; }
+  h1 { margin:56px 0 8px; font-size:24px; }
+  .hud { display:flex; gap:26px; margin-bottom:12px; font-size:15px; color:#9aa0c0; }
+  .hud b { color:#ff5c8a; font-size:18px; }
+  .hud .r b { color:#ffd166; }
+  canvas { background:#101425; border-radius:12px; border:1px solid rgba(255,255,255,.1);
+           max-width:94vw; height:auto; box-shadow:0 10px 40px rgba(0,0,0,.5); cursor:none; touch-action:none; }
+  .overlay { position:fixed; inset:0; background:rgba(10,12,22,.85); display:flex; flex-direction:column;
+             align-items:center; justify-content:center; gap:14px; z-index:10; }
+  .overlay h2 { font-size:34px; }
+  .overlay p { color:#9aa0c0; text-align:center; line-height:1.6; padding:0 20px; }
+  .overlay button { background:linear-gradient(90deg,#ff5c8a,#ff9d5c); color:#fff; font-weight:800;
+                    font-size:17px; padding:12px 40px; border:none; border-radius:999px; cursor:pointer; }
+  .cache { display:none; }
+  .neo { color:#ffd166; font-weight:700; }
+</style>
+</head>
+<body>
+<a class="home" href="index.html">← Accueil</a>
+<h1>🧱 Casse-Briques</h1>
+<div class="hud">
+  <span>Score : <b id="score">0</b></span>
+  <span class="r">Record : <b id="best">0</b></span>
+  <span>Niveau : <b id="niv">1</b></span>
+  <span>Vies : <b id="vies">❤❤❤</b></span>
+</div>
+<canvas id="c" width="640" height="460"></canvas>
+
+<div class="overlay" id="ov">
+  <h2 id="ovTitre">🧱 Casse-Briques</h2>
+  <p id="ovTexte">Déplace la raquette avec la <span class="neo">souris</span> ou les <span class="neo">flèches</span>.<br>Clique ou appuie sur Espace pour lancer la balle.<br>Détruis toutes les briques pour passer au niveau suivant !</p>
+  <button id="btn">Jouer</button>
+</div>
+
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 640, H = 460;
+const elScore = document.getElementById('score'), elBest = document.getElementById('best'),
+      elNiv = document.getElementById('niv'), elVies = document.getElementById('vies');
+const ov = document.getElementById('ov'), ovTitre = document.getElementById('ovTitre'), ovTexte = document.getElementById('ovTexte');
+const CLE = 'best_briques';
+let best = +(localStorage.getItem(CLE) || 0);
+elBest.textContent = best;
+
+const COULEURS = ['#ff5c8a','#ff9d5c','#ffd166','#00ffa3','#37b6ff','#7c5cff'];
+const COLS = 10, RANGS = 6, BW = 56, BH = 18, PAD = 4, OFF_Y = 56;
+const OFF_X = (W - (COLS * BW + (COLS - 1) * PAD)) / 2;
+
+let raquette, balle, briques, score, vies, niveau, enJeu = false, collee, gauche = false, droite = false;
+let particules = [];
+
+function nouvellesBriques() {
+  briques = [];
+  for (let r = 0; r < RANGS; r++)
+    for (let c = 0; c < COLS; c++)
+      briques.push({ x: OFF_X + c * (BW + PAD), y: OFF_Y + r * (BH + PAD), r, vivant: true });
+}
+
+function reset(complet) {
+  raquette = { w: 100, h: 12, x: W/2 - 50, y: H - 28 };
+  collee = true;
+  balle = { x: W/2, y: raquette.y - 8, r: 7, vx: 0, vy: 0, v: 5 + (niveau - 1) * 0.5 };
+  if (complet) {
+    score = 0; vies = 3; niveau = 1;
+    balle.v = 5;
+    nouvellesBriques();
+    elScore.textContent = 0; elNiv.textContent = 1;
+  }
+  elVies.textContent = '❤'.repeat(vies);
+}
+
+function lancer() {
+  if (!collee || !enJeu) return;
+  collee = false;
+  const a = (Math.random() * 0.6 - 0.3) - Math.PI / 2;
+  balle.vx = Math.cos(a) * balle.v;
+  balle.vy = Math.sin(a) * balle.v;
+}
+
+function exploser(x, y, coul) {
+  for (let i = 0; i < 8; i++)
+    particules.push({ x, y, vx: (Math.random()-.5)*5, vy: (Math.random()-.5)*5, vie: 25, coul });
+}
+
+function maj() {
+  if (gauche) raquette.x -= 8;
+  if (droite) raquette.x += 8;
+  raquette.x = Math.max(0, Math.min(W - raquette.w, raquette.x));
+
+  if (collee) {
+    balle.x = raquette.x + raquette.w / 2;
+    balle.y = raquette.y - balle.r - 1;
+    return;
+  }
+
+  balle.x += balle.vx;
+  balle.y += balle.vy;
+
+  if (balle.x - balle.r < 0) { balle.x = balle.r; balle.vx = Math.abs(balle.vx); }
+  if (balle.x + balle.r > W) { balle.x = W - balle.r; balle.vx = -Math.abs(balle.vx); }
+  if (balle.y - balle.r < 0) { balle.y = balle.r; balle.vy = Math.abs(balle.vy); }
+
+  // raquette
+  if (balle.vy > 0 && balle.y + balle.r >= raquette.y && balle.y + balle.r <= raquette.y + raquette.h + 8 &&
+      balle.x >= raquette.x - balle.r && balle.x <= raquette.x + raquette.w + balle.r) {
+    const pos = ((balle.x - raquette.x) / raquette.w) * 2 - 1;
+    const angle = pos * (Math.PI / 3);
+    balle.v = Math.min(9.5, balle.v * 1.015);
+    balle.vx = Math.sin(angle) * balle.v;
+    balle.vy = -Math.cos(angle) * balle.v;
+    balle.y = raquette.y - balle.r - 1;
+  }
+
+  // briques
+  for (const b of briques) {
+    if (!b.vivant) continue;
+    if (balle.x + balle.r > b.x && balle.x - balle.r < b.x + BW &&
+        balle.y + balle.r > b.y && balle.y - balle.r < b.y + BH) {
+      b.vivant = false;
+      score += (RANGS - b.r) * 10;
+      elScore.textContent = score;
+      exploser(balle.x, balle.y, COULEURS[b.r]);
+      const depX = Math.min(balle.x + balle.r - b.x, b.x + BW - (balle.x - balle.r));
+      const depY = Math.min(balle.y + balle.r - b.y, b.y + BH - (balle.y - balle.r));
+      if (depX < depY) balle.vx = -balle.vx; else balle.vy = -balle.vy;
+      break;
+    }
+  }
+
+  if (briques.every(b => !b.vivant)) {
+    niveau++;
+    score += 100 * niveau;
+    elNiv.textContent = niveau;
+    elScore.textContent = score;
+    nouvellesBriques();
+    reset(false);
+    return;
+  }
+
+  if (balle.y - balle.r > H) {
+    vies--;
+    elVies.textContent = '❤'.repeat(Math.max(0, vies));
+    if (vies <= 0) { finPartie(); return; }
+    reset(false);
+  }
+}
+
+function dessiner() {
+  ctx.fillStyle = '#101425';
+  ctx.fillRect(0, 0, W, H);
+  for (const b of briques) {
+    if (!b.vivant) continue;
+    ctx.fillStyle = COULEURS[b.r];
+    ctx.fillRect(b.x, b.y, BW, BH);
+    ctx.fillStyle = 'rgba(255,255,255,.25)';
+    ctx.fillRect(b.x, b.y, BW, 4);
+  }
+  particules = particules.filter(p => p.vie > 0);
+  for (const p of particules) {
+    p.x += p.vx; p.y += p.vy; p.vie--;
+    ctx.globalAlpha = p.vie / 25;
+    ctx.fillStyle = p.coul;
+    ctx.fillRect(p.x, p.y, 4, 4);
+  }
+  ctx.globalAlpha = 1;
+  // raquette
+  const gr = ctx.createLinearGradient(raquette.x, 0, raquette.x + raquette.w, 0);
+  gr.addColorStop(0, '#ff5c8a'); gr.addColorStop(1, '#ff9d5c');
+  ctx.fillStyle = gr;
+  ctx.beginPath();
+  ctx.roundRect(raquette.x, raquette.y, raquette.w, raquette.h, 6);
+  ctx.fill();
+  // balle
+  ctx.shadowColor = '#fff'; ctx.shadowBlur = 12;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(balle.x, balle.y, balle.r, 0, Math.PI * 2); ctx.fill();
+  ctx.shadowBlur = 0;
+  if (collee && enJeu) {
+    ctx.fillStyle = 'rgba(255,255,255,.6)';
+    ctx.font = '15px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('Clique ou Espace pour lancer', W/2, H - 60);
+  }
+}
+
+function boucle() {
+  if (!enJeu) return;
+  maj();
+  if (enJeu) { dessiner(); requestAnimationFrame(boucle); }
+}
+
+function finPartie() {
+  enJeu = false;
+  if (score > best) { best = score; localStorage.setItem(CLE, best); elBest.textContent = best; }
+  ovTitre.textContent = '💀 Partie terminée';
+  ovTexte.innerHTML = `Score : <span class="neo">${score}</span> (niveau ${niveau}) — Record : <span class="neo">${best}</span><br>` +
+    (score >= best && score > 0 ? '🏆 Nouveau record, bravo !' : 'La revanche ?');
+  document.getElementById('btn').textContent = 'Rejouer';
+  ov.classList.remove('cache');
+}
+
+document.getElementById('btn').addEventListener('click', () => {
+  reset(true);
+  ov.classList.add('cache');
+  enJeu = true;
+  requestAnimationFrame(boucle);
+});
+
+cv.addEventListener('mousemove', e => {
+  const r = cv.getBoundingClientRect();
+  const x = (e.clientX - r.left) * (W / r.width);
+  raquette.x = Math.max(0, Math.min(W - raquette.w, x - raquette.w / 2));
+});
+cv.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect();
+  const x = (e.touches[0].clientX - r.left) * (W / r.width);
+  raquette.x = Math.max(0, Math.min(W - raquette.w, x - raquette.w / 2));
+}, {passive:false});
+cv.addEventListener('mousedown', lancer);
+cv.addEventListener('touchstart', lancer, {passive:true});
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); lancer(); }
+  if (e.key === 'ArrowLeft') gauche = true;
+  if (e.key === 'ArrowRight') droite = true;
+});
+document.addEventListener('keyup', e => {
+  if (e.key === 'ArrowLeft') gauche = false;
+  if (e.key === 'ArrowRight') droite = false;
+});
+
+niveau = 1; vies = 3; score = 0;
+nouvellesBriques();
+reset(true);
+dessiner();
+</script>
+</body>
+</html>

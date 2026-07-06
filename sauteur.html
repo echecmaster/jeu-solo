@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sauteur Fou — JeuSolo</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:#0d0f1a; color:#eef0ff;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; }
+  .home { position:fixed; top:14px; left:16px; color:#9aa0c0; text-decoration:none; font-size:14px;
+          background:rgba(255,255,255,.07); padding:8px 14px; border-radius:999px; z-index:20; }
+  .home:hover { background:rgba(255,255,255,.15); color:#fff; }
+  h1 { margin:56px 0 8px; font-size:24px; }
+  .hud { display:flex; gap:26px; margin-bottom:12px; font-size:15px; color:#9aa0c0; }
+  .hud b { color:#00ffa3; font-size:18px; }
+  .hud .r b { color:#ffd166; }
+  canvas { border-radius:12px; border:1px solid rgba(255,255,255,.1); max-width:94vw; height:auto;
+           box-shadow:0 10px 40px rgba(0,0,0,.5); touch-action:none; }
+  .overlay { position:fixed; inset:0; background:rgba(10,12,22,.85); display:flex; flex-direction:column;
+             align-items:center; justify-content:center; gap:14px; z-index:10; }
+  .overlay h2 { font-size:34px; }
+  .overlay p { color:#9aa0c0; text-align:center; line-height:1.6; padding:0 20px; }
+  .overlay button { background:linear-gradient(90deg,#00c96b,#00ffa3); color:#062; font-weight:800;
+                    font-size:17px; padding:12px 40px; border:none; border-radius:999px; cursor:pointer; }
+  .cache { display:none; }
+  .neo { color:#ffd166; font-weight:700; }
+</style>
+</head>
+<body>
+<a class="home" href="index.html">← Accueil</a>
+<h1>🦘 Sauteur Fou</h1>
+<div class="hud">
+  <span>Hauteur : <b id="score">0</b></span>
+  <span class="r">Record : <b id="best">0</b></span>
+</div>
+<canvas id="c" width="400" height="600"></canvas>
+
+<div class="overlay" id="ov">
+  <h2 id="ovTitre">🦘 Sauteur Fou</h2>
+  <p id="ovTexte">Flèches ← → ou Q/D pour te déplacer (les bords se rejoignent !).<br>Attention : les plateformes <span class="neo">bleues bougent</span> et les <span class="neo">blanches se cassent</span> !</p>
+  <button id="btn">Jouer</button>
+</div>
+
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const W = 400, H = 600;
+const elScore = document.getElementById('score'), elBest = document.getElementById('best');
+const ov = document.getElementById('ov'), ovTitre = document.getElementById('ovTitre'), ovTexte = document.getElementById('ovTexte');
+const CLE = 'best_sauteur';
+let best = +(localStorage.getItem(CLE) || 0);
+elBest.textContent = best;
+
+const GRAV = 0.35, SAUT = -10.5, PW = 62, PH = 13;
+let joueur, plats, score, enJeu = false, gauche = false, droite = false;
+
+function reset() {
+  joueur = { x: W/2 - 15, y: H - 90, w: 30, h: 30, vx: 0, vy: SAUT };
+  plats = [{ x: W/2 - PW/2, y: H - 50, type: 0, dir: 1, casse: false }];
+  let y = H - 50;
+  while (y > -60) {
+    y -= 55 + Math.random() * 45;
+    plats.push(nouvellePlat(y, 0));
+  }
+  score = 0;
+  elScore.textContent = 0;
+}
+
+function nouvellePlat(y, hauteur) {
+  let type = 0;
+  const r = Math.random();
+  if (hauteur > 1200 && r < 0.22) type = 1;              // mobile
+  else if (hauteur > 2500 && r < 0.40) type = 2;         // cassable
+  return { x: Math.random() * (W - PW), y, type, dir: Math.random() < 0.5 ? 1 : -1, casse: false };
+}
+
+function maj() {
+  if (gauche) joueur.vx = Math.max(joueur.vx - 0.6, -6);
+  else if (droite) joueur.vx = Math.min(joueur.vx + 0.6, 6);
+  else joueur.vx *= 0.9;
+  joueur.x += joueur.vx;
+  if (joueur.x + joueur.w < 0) joueur.x = W;
+  if (joueur.x > W) joueur.x = -joueur.w;
+
+  joueur.vy += GRAV;
+  joueur.y += joueur.vy;
+
+  for (const p of plats) {
+    if (p.type === 1) {
+      p.x += p.dir * (1.5 + Math.min(1.5, score / 4000));
+      if (p.x < 0 || p.x + PW > W) p.dir *= -1;
+    }
+    if (p.casse) continue;
+    if (joueur.vy > 0 &&
+        joueur.x + joueur.w > p.x + 6 && joueur.x < p.x + PW - 6 &&
+        joueur.y + joueur.h > p.y && joueur.y + joueur.h < p.y + PH + joueur.vy) {
+      if (p.type === 2) { p.casse = true; continue; }
+      joueur.y = p.y - joueur.h;
+      joueur.vy = SAUT;
+    }
+  }
+
+  // caméra
+  if (joueur.y < 260) {
+    const dy = 260 - joueur.y;
+    joueur.y = 260;
+    score += Math.round(dy);
+    elScore.textContent = score;
+    for (const p of plats) p.y += dy;
+  }
+
+  plats = plats.filter(p => p.y < H + 30);
+  let plusHaut = Math.min(...plats.map(p => p.y));
+  while (plusHaut > -40) {
+    plusHaut -= 55 + Math.random() * 45;
+    plats.push(nouvellePlat(plusHaut, score));
+  }
+
+  if (joueur.y > H) finPartie();
+}
+
+function dessiner() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  const prog = Math.min(1, score / 8000);
+  g.addColorStop(0, `rgb(${14+prog*10},${58-prog*40},${74+prog*60})`);
+  g.addColorStop(1, '#0d1f2a');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255,255,255,.2)';
+  for (let i = 0; i < 24; i++) ctx.fillRect((i*67+13) % W, ((i*131+score*0.1) % H + H) % H, 2, 2);
+
+  for (const p of plats) {
+    if (p.casse) continue;
+    ctx.fillStyle = p.type === 1 ? '#37b6ff' : p.type === 2 ? '#e8e8f0' : '#00ffa3';
+    ctx.beginPath();
+    ctx.roundRect(p.x, p.y, PW, PH, 7);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,.2)';
+    ctx.beginPath();
+    ctx.roundRect(p.x, p.y + PH - 4, PW, 4, 4);
+    ctx.fill();
+  }
+
+  // joueur (petite créature)
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.roundRect(joueur.x, joueur.y, joueur.w, joueur.h, 8);
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(joueur.x + 9, joueur.y + 11, 5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(joueur.x + 21, joueur.y + 11, 5, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#222';
+  const rx = Math.max(-2, Math.min(2, joueur.vx));
+  ctx.beginPath(); ctx.arc(joueur.x + 9 + rx, joueur.y + 11, 2.4, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(joueur.x + 21 + rx, joueur.y + 11, 2.4, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#c47f17';
+  ctx.fillRect(joueur.x + 8, joueur.y + 21, 14, 3);
+}
+
+function boucle() {
+  if (!enJeu) return;
+  maj();
+  if (enJeu) { dessiner(); requestAnimationFrame(boucle); }
+}
+
+function finPartie() {
+  enJeu = false;
+  if (score > best) { best = score; localStorage.setItem(CLE, best); elBest.textContent = best; }
+  ovTitre.textContent = '🕳️ La chute !';
+  ovTexte.innerHTML = `Hauteur atteinte : <span class="neo">${score}</span> — Record : <span class="neo">${best}</span><br>` +
+    (score >= best && score > 0 ? '🏆 Nouveau record, bravo !' : 'Le ciel t\'attend toujours…');
+  document.getElementById('btn').textContent = 'Rejouer';
+  ov.classList.remove('cache');
+}
+
+document.getElementById('btn').addEventListener('click', () => {
+  reset();
+  ov.classList.add('cache');
+  enJeu = true;
+  requestAnimationFrame(boucle);
+});
+
+document.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'arrowleft' || k === 'q' || k === 'a') { gauche = true; e.preventDefault(); }
+  if (k === 'arrowright' || k === 'd') { droite = true; e.preventDefault(); }
+});
+document.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'arrowleft' || k === 'q' || k === 'a') gauche = false;
+  if (k === 'arrowright' || k === 'd') droite = false;
+});
+cv.addEventListener('touchstart', e => {
+  const r = cv.getBoundingClientRect();
+  const x = e.touches[0].clientX - r.left;
+  if (x < r.width / 2) gauche = true; else droite = true;
+}, {passive:true});
+cv.addEventListener('touchend', () => { gauche = false; droite = false; });
+
+reset();
+dessiner();
+</script>
+</body>
+</html>

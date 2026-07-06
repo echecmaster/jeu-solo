@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JeuSolo — Jeux gratuits en ligne</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    font-family:'Segoe UI', system-ui, sans-serif;
+    background:#0d0f1a;
+    background-image:radial-gradient(ellipse at 20% 0%, rgba(99,60,255,.18), transparent 55%),
+                     radial-gradient(ellipse at 80% 100%, rgba(0,200,255,.12), transparent 55%);
+    color:#eef0ff; min-height:100vh;
+  }
+  header {
+    display:flex; align-items:center; justify-content:space-between;
+    padding:18px 4vw; position:sticky; top:0; z-index:10;
+    background:rgba(13,15,26,.85); backdrop-filter:blur(10px);
+    border-bottom:1px solid rgba(255,255,255,.07);
+  }
+  .logo { font-size:26px; font-weight:800; letter-spacing:.5px; }
+  .logo span { background:linear-gradient(90deg,#7c5cff,#00d4ff); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .stats { font-size:13px; color:#9aa0c0; text-align:right; }
+  .stats b { color:#ffd166; }
+  .hero { text-align:center; padding:46px 4vw 10px; }
+  .hero h1 { font-size:clamp(26px,4vw,44px); font-weight:800; }
+  .hero h1 em { font-style:normal; background:linear-gradient(90deg,#7c5cff,#00d4ff,#00ffa3); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .hero p { color:#9aa0c0; margin-top:10px; font-size:15px; }
+  .filtres { display:flex; gap:10px; justify-content:center; padding:26px 0 8px; flex-wrap:wrap; }
+  .filtres button {
+    background:rgba(255,255,255,.06); color:#cfd3f0; border:1px solid rgba(255,255,255,.12);
+    padding:8px 22px; border-radius:999px; font-size:14px; font-weight:600; cursor:pointer; transition:.2s;
+  }
+  .filtres button:hover { background:rgba(255,255,255,.14); }
+  .filtres button.actif { background:linear-gradient(90deg,#7c5cff,#00b4ff); color:#fff; border-color:transparent; }
+  .grille {
+    display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr));
+    gap:20px; padding:24px 4vw 60px; max-width:1400px; margin:0 auto;
+  }
+  .carte {
+    background:#161a2e; border:1px solid rgba(255,255,255,.08); border-radius:16px;
+    overflow:hidden; cursor:pointer; transition:transform .22s, box-shadow .22s, border-color .22s;
+    display:flex; flex-direction:column; text-decoration:none; color:inherit; position:relative;
+  }
+  .carte:hover { transform:translateY(-6px) scale(1.02); box-shadow:0 14px 40px rgba(0,0,0,.5), 0 0 0 1px rgba(124,92,255,.5); border-color:rgba(124,92,255,.5); }
+  .apercu { height:130px; display:flex; align-items:center; justify-content:center; font-size:58px; position:relative; }
+  .carte:hover .apercu { animation:flotte 1s ease-in-out infinite alternate; }
+  @keyframes flotte { from { transform:translateY(0) } to { transform:translateY(-6px) } }
+  .badge {
+    position:absolute; top:10px; right:10px; font-size:11px; font-weight:800; letter-spacing:1px;
+    padding:4px 10px; border-radius:999px; background:rgba(0,0,0,.45); color:#fff;
+  }
+  .badge.b3d { background:linear-gradient(90deg,#ff5c8a,#ff9d5c); }
+  .infos { padding:14px 16px 16px; display:flex; flex-direction:column; gap:6px; flex:1; }
+  .infos h3 { font-size:17px; }
+  .infos p { font-size:13px; color:#9aa0c0; line-height:1.45; flex:1; }
+  .bas { display:flex; align-items:center; justify-content:space-between; margin-top:10px; }
+  .record { font-size:12px; color:#ffd166; font-weight:700; }
+  .record.vide { color:#5c6285; font-weight:400; }
+  .jouer {
+    background:linear-gradient(90deg,#7c5cff,#00b4ff); color:#fff; font-weight:700; font-size:13px;
+    padding:8px 18px; border-radius:999px; border:none;
+  }
+  .carte:hover .jouer { filter:brightness(1.2); }
+  footer { text-align:center; padding:26px; color:#5c6285; font-size:13px; border-top:1px solid rgba(255,255,255,.06); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">🕹️ Jeu<span>Solo</span></div>
+  <div class="stats"><b id="nbRecords">0</b> record(s) battu(s) · 10 jeux gratuits</div>
+</header>
+
+<div class="hero">
+  <h1>Joue. Bats ton record. <em>Recommence.</em></h1>
+  <p>10 jeux solo, sans inscription, sans téléchargement. Tes records sont sauvegardés automatiquement.</p>
+</div>
+
+<div class="filtres">
+  <button class="actif" data-f="tous">🎮 Tous</button>
+  <button data-f="2D">🟦 Jeux 2D</button>
+  <button data-f="3D">🧊 Jeux 3D</button>
+</div>
+
+<div class="grille" id="grille"></div>
+
+<footer>JeuSolo — Tous les jeux se jouent en solo, directement dans le navigateur.</footer>
+
+<script>
+const jeux = [
+  { f:'serpent.html',       n:'Serpent Néon',     e:'🐍', c:'2D', k:'best_serpent',  g:'linear-gradient(135deg,#0f3d2e,#00c96b40)', d:'Mange les pommes, grandis et survis. Chaque pomme te rend plus rapide !' },
+  { f:'flappy.html',        n:'Oiseau Flappy',    e:'🐦', c:'2D', k:'best_flappy',   g:'linear-gradient(135deg,#123a5c,#37b6ff40)', d:'Un clic pour battre des ailes. Passe entre les tuyaux… si tu peux.' },
+  { f:'casse-briques.html', n:'Casse-Briques',    e:'🧱', c:'2D', k:'best_briques',  g:'linear-gradient(135deg,#4a1030,#ff5c8a40)', d:'Détruis tous les murs, niveau après niveau. La balle accélère sans pitié.' },
+  { f:'2048.html',          n:'2048',             e:'🔢', c:'2D', k:'best_2048',     g:'linear-gradient(135deg,#4a3210,#ffb84d40)', d:'Fusionne les tuiles pour atteindre 2048. Simple à apprendre, impossible à lâcher.' },
+  { f:'sauteur.html',       n:'Sauteur Fou',      e:'🦘', c:'2D', k:'best_sauteur',  g:'linear-gradient(135deg,#103a4a,#00ffa340)', d:'Bondis de plateforme en plateforme, toujours plus haut. Jusqu\'où iras-tu ?' },
+  { f:'blocs.html',         n:'Blocs Tombants',   e:'🧩', c:'2D', k:'best_blocs',    g:'linear-gradient(135deg,#2a1050,#7c5cff40)', d:'Empile les pièces, complète des lignes. La chute s\'accélère à chaque niveau.' },
+  { f:'runner.html',        n:'Course Infinie',   e:'🦖', c:'2D', k:'best_runner',   g:'linear-gradient(135deg,#3a2a10,#ffd16640)', d:'Saute les cactus, esquive les oiseaux. La course ne s\'arrête jamais.' },
+  { f:'invasion.html',      n:'Invasion Spatiale',e:'👾', c:'2D', k:'best_invasion', g:'linear-gradient(135deg,#101a4a,#00d4ff40)', d:'Repousse les vagues d\'aliens. Chaque vague est plus rapide que la précédente.' },
+  { f:'course3d.html',      n:'Course 3D',        e:'🏎️', c:'3D', k:'best_course3d', g:'linear-gradient(135deg,#0a0d2a,#ff5c8a40)', d:'Fonce sur l\'autoroute néon, change de voie, saute, ramasse les bonus. En 3D !' },
+  { f:'stack3d.html',       n:'Tour 3D',          e:'🗼', c:'3D', k:'best_stack3d',  g:'linear-gradient(135deg,#0a2a2a,#00ffa340)', d:'Empile les blocs au bon moment pour bâtir la tour parfaite. Zen… puis stressant.' },
+];
+
+const grille = document.getElementById('grille');
+let filtre = 'tous';
+
+function rendre() {
+  grille.innerHTML = '';
+  let nbRec = 0;
+  for (const j of jeux) {
+    const rec = localStorage.getItem(j.k);
+    if (rec) nbRec++;
+    if (filtre !== 'tous' && j.c !== filtre) continue;
+    const a = document.createElement('a');
+    a.className = 'carte';
+    a.href = j.f;
+    a.innerHTML = `
+      <div class="apercu" style="background:${j.g}">${j.e}
+        <span class="badge ${j.c==='3D'?'b3d':''}">${j.c}</span>
+      </div>
+      <div class="infos">
+        <h3>${j.n}</h3>
+        <p>${j.d}</p>
+        <div class="bas">
+          <span class="record ${rec?'':'vide'}">${rec ? '🏆 Record : ' + rec : 'Aucun record'}</span>
+          <span class="jouer">Jouer ▶</span>
+        </div>
+      </div>`;
+    grille.appendChild(a);
+  }
+  document.getElementById('nbRecords').textContent = nbRec;
+}
+
+document.querySelectorAll('.filtres button').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.filtres button').forEach(x => x.classList.remove('actif'));
+    b.classList.add('actif');
+    filtre = b.dataset.f;
+    rendre();
+  });
+});
+
+// Rafraîchit les records quand on revient d'un jeu
+window.addEventListener('pageshow', rendre);
+rendre();
+</script>
+</body>
+</html>
